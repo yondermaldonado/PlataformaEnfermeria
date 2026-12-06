@@ -1,0 +1,226 @@
+
+import { randomUUID, randomInt } from 'node:crypto';
+
+export const reasons={
+  happy:['Participación en clase','Realización de una actividad','Trabajo en equipo','Puntualidad','Otro'],
+  sad:['Mal comportamiento','Falta de respeto','Uso de distractores','Otro']
+};
+export function fail(message,status=400){throw Object.assign(new Error(message),{status});}
+export function text(value,max=4000){
+  if(typeof value!=='string'||value.trim().length>max)return '';
+  return value.trim();
+}
+const needed=(value,max)=>text(value,max)||fail('Completa los campos requeridos.');
+const number=(raw,min,max)=>{
+  if(!['string','number'].includes(typeof raw)||String(raw).trim()===''||!Number.isFinite(Number(raw))||Number(raw)<min||Number(raw)>max)fail(`Ingresa un número entre ${min} y ${max}.`);
+  return Number(raw);
+};
+const time=t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&new Date(d).toJSON()?.slice(0,10)===d;
+const remove=(items,id)=>items.splice(items.findIndex(item=>item.id===id),1);
+const lessons=d=>d.modules.flatMap(m=>m.lessons.map(l=>({...l,module:m.id})));
+const recordKey=(a,b)=>`${a}/${b}`;
+export function emptyState(modules){
+  return {modules,templates:[],closed:[],attendance:[],feedback:[],assignments:[],quizzes:[],submissions:{},scores:{},bases:{},bonuses:{},read:{}};
+}
+export function bogota(now=new Date()){
+  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Bogota',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
+  const get=k=>parts.find(p=>p.type===k).value;
+  return {day:`${get('year')}-${get('month')}-${get('day')}`,time:`${get('hour')}:${get('minute')}`};
+}
+export function hasEnded(l,now=new Date()){
+  return now>new Date(`${l.day}T${l.end}:00-05:00`);
+}
+function missing(d,students,now){
+  const result=[...d.attendance];const keys=new Set(result.map(r=>recordKey(r.lesson,r.student)));
+  for(const l of lessons(d))if(d.closed?.includes(l.id)||hasEnded(l,now))for(const s of students){
+    if(s.created&&new Date(s.created)>new Date(`${l.day}T${l.end}:00-05:00`))continue;
+    if(!keys.has(recordKey(l.id,s.id)))result.push({lesson:l.id,student:s.id,time:null,status:'Inasistencia'});
+  }
+  return result;
+}
+export function view(d,user,students,now=new Date()){
+  d={...d,templates:d.templates||[],closed:d.closed||[],attendance:user.role==='admin'?d.attendance:missing(d,students,now)};
+  if(user.role==='teacher'){
+    const allowed=d.modules.filter(m=>canTeach(m,user.id)),ids=new Set(allowed.map(m=>m.id)),ls=new Set(allowed.flatMap(m=>m.lessons.map(l=>l.id)));
+    const assignments=d.assignments.filter(x=>ids.has(x.module)),quizzes=d.quizzes.filter(x=>ids.has(x.module));
+    const ev=new Set([...assignments,...quizzes].map(x=>x.id));
+    const filterMap=(map,set)=>Object.fromEntries(Object.entries(map).filter(([k])=>set.has(k.split('/')[0])));
+    d={...d,modules:allowed,assignments,quizzes,templates:d.templates.filter(x=>ids.has(x.module)),closed:d.closed.filter(x=>ls.has(x)),attendance:d.attendance.filter(x=>ls.has(x.lesson)),feedback:d.feedback.filter(x=>ls.has(x.lesson)),scores:filterMap(d.scores,ev),submissions:filterMap(d.submissions,ev),bases:filterMap(d.bases,ids),bonuses:filterMap(d.bonuses,ids),read:Object.fromEntries(Object.entries(d.read).filter(([k])=>ls.has(k.split('/')[1])))};
+  }
+  const modules=d.modules.map(m=>({...m,teacherIds:user.role==='admin'?m.teacherIds:undefined,lessons:m.lessons.map(l=>({...l,topics:l.topics.map(t=>({...t,q:user.role==='admin'?t.q:t.q.map(()=>null)}))}))}));
+  if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students:[]};
+  const quizzes=d.quizzes.map(q=>({...q,questions:q.questions.map(({text,options})=>({text,options}))}));
+  if(user.role==='teacher')return {...d,modules,quizzes,students};
+  const own=items=>items.filter(x=>x.student===user.id);
+  const ownMap=map=>Object.fromEntries(Object.entries(map).filter(([k])=>k.endsWith('/'+user.id)));
+  return {...d,modules,quizzes,templates:[],students:[],attendance:own(d.attendance),feedback:own(d.feedback),
+    scores:ownMap(d.scores),submissions:ownMap(d.submissions),bases:ownMap(d.bases),bonuses:ownMap(d.bonuses),
+    read:Object.fromEntries(Object.entries(d.read).filter(([k])=>k.startsWith(user.id+'/')))};
+}
+function topics(raw){
+  let parsed;
+  try{parsed=JSON.parse(needed(raw,22000));}catch{fail('Los temas deben tener el formato JSON indicado.');}
+  if(!Array.isArray(parsed)||!parsed.length||parsed.length>20)fail('Incluye entre 1 y 20 temas.');
+  return parsed.map(t=>{
+    if(!t||!Array.isArray(t.q)||t.q.length>30)fail('Cada tema necesita un banco de hasta 30 preguntas, que puede estar vacío.');
+    return {name:needed(t.name,100),text:needed(t.text,4000),q:t.q.map(q=>{
+      if(!Array.isArray(q)||q.length!==4)fail('Cada pregunta requiere un enunciado, una respuesta correcta y dos distractores.');
+      const parts=q.map(s=>needed(s,220));
+      if(new Set(parts.slice(1)).size!==3)fail('Las opciones deben ser diferentes.');
+      return parts;
+    })};
+  });
+}
+const canTeach=(m,id)=>!Array.isArray(m.teacherIds)||m.teacherIds.includes(id);
+function manage(d,a,v){
+  const m=d.modules.find(x=>x.id===v.module);
+  if(a==='template-save'){
+    if(!m||!['Examen','Proyecto'].includes(v.type)||!['Básica','Intermedia','Avanzada'].includes(v.difficulty))fail('Selecciona módulo, tipo y dificultad.');
+    d.templates??=[];
+    d.templates.push({id:randomUUID(),module:m.id,type:v.type,difficulty:v.difficulty,title:needed(v.title,100),description:needed(v.description)});
+    return 'Evaluación guardada en el banco. Todavía no es visible al estudiante.';
+  }
+  if(a==='template-delete'){
+    d.templates??=[];if(!d.templates.some(x=>x.id===v.id))fail('Evaluación no encontrada.',404);
+    remove(d.templates,v.id);return 'Evaluación retirada del banco.';
+  }
+  if(a==='module-save'){
+    const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
+    if(v.module&&!m)fail('El módulo ya no existe.',404);
+    if(m)Object.assign(m,fields);
+    else d.modules.push({id:randomUUID(),icon:'✚',lessons:[],teacherIds:[],...fields});
+  }else{
+    if(!m)fail('Selecciona un módulo válido.',404);
+    if(a==='module-teachers'){if(!Array.isArray(v.teachers)||v.teachers.some(id=>typeof id!=='string'))fail('Docentes inválidos.');m.teacherIds=[...new Set(v.teachers)];return 'Docentes asignados.';}
+    const l=m.lessons.find(x=>x.id===v.lesson);
+    if(a==='module-delete'){
+      if(m.lessons.length||d.templates?.some(x=>x.module===m.id)||d.assignments.some(x=>x.module===m.id)||d.quizzes.some(x=>x.module===m.id)||Object.keys(d.bases).some(k=>k.startsWith(m.id+'/')))fail('El módulo contiene sesiones o evaluaciones. Elimina primero las sesiones sin historial.');
+      remove(d.modules,m.id);
+    }else if(a==='lesson-delete'){
+      if(!l)fail('La sesión ya no existe.',404);
+      if(d.closed?.includes(l.id)||d.attendance.some(x=>x.lesson===l.id)||d.feedback.some(x=>x.lesson===l.id)||Object.keys(d.read).some(k=>k.endsWith('/'+l.id))||d.quizzes.some(q=>q.lessonIds?.includes(l.id)))fail('La sesión tiene historial académico y no se puede eliminar.');
+      remove(m.lessons,l.id);
+    }else{
+      if(v.lesson&&!l)fail('La sesión ya no existe.',404);
+      if(!day(v.day)||!time(v.start)||!time(v.end)||v.start>=v.end)fail('Ingresa una fecha válida y un horario con inicio anterior al fin.');
+      const fields={name:needed(v.name,100),day:v.day,start:v.start,end:v.end,topics:topics(v.topics)};
+      if(l&&(d.closed?.includes(l.id)||d.attendance.some(x=>x.lesson===l.id))&&(l.day!==fields.day||l.start!==fields.start||l.end!==fields.end))fail('No se puede cambiar el horario de una sesión con asistencia registrada.');
+      if(l)Object.assign(l,fields);
+      else m.lessons.push({id:randomUUID(),...fields});
+    }
+  }
+  return 'Contenido actualizado.';
+}
+const permissions={
+  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers']),
+  teacher:new Set(['attendance','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close']),
+  student:new Set(['read','deliver','quiz-answer'])
+};
+function shuffled(items){
+  const result=[...items];
+  for(let i=result.length-1;i>0;i--){const j=randomInt(i+1);[result[i],result[j]]=[result[j],result[i]];}
+  return result;
+}
+export function apply(d,user,students,a,v,now=new Date()){
+  if(!permissions[user.role]?.has(a))fail('Tu cuenta no tiene permiso para esta acción.',403);
+  if(user.role==='admin')return manage(d,a,v);
+  const all=lessons(d),l=all.find(x=>x.id===v.lesson),m=d.modules.find(x=>x.id===v.module);
+  if(user.role==='teacher'){
+    // Resolve the target from the action itself, not an unrelated module supplied by the client.
+    const expected=['attendance','attendance-close','feedback'].includes(a)?d.modules.find(x=>x.id===l?.module):['score','publish-template'].includes(a)?d.modules.find(x=>x.id===(a==='score'?d.assignments:d.templates||[]).find(x=>x.id===v.id)?.module):m;
+    if(!expected||!canTeach(expected,user.id))fail('No tienes asignado este módulo.',403);
+  }
+  const student=students.find(s=>s.id===v.student);
+  const k=recordKey(v.id,user.id),sk=recordKey(v.id,student?.id),mk=recordKey(m?.id,student?.id);
+  switch(a){
+    case 'attendance':{
+      const s=students.find(x=>x.id===text(v.code,40).toUpperCase());
+      const current=bogota(now);
+      if(!s||!l)fail('Verifica el código y la sesión.');
+      if(current.day!==l.day||now<new Date(`${l.day}T${l.start}:00-05:00`)||hasEnded(l,now)||d.closed?.includes(l.id))fail('La asistencia solo se registra durante el horario de la sesión.');
+      if(d.attendance.some(r=>r.lesson===l.id&&r.student===s.id))fail('Este estudiante ya tiene asistencia registrada.',409);
+      const status=now-new Date(`${l.day}T${l.start}:00-05:00`)<=15*60*1000?'A tiempo':'Llegada tarde';
+      d.attendance.push({lesson:l.id,student:s.id,time:current.time,status,recordedAt:now.toISOString(),teacher:user.id});
+      return `Asistencia de ${s.name}: ${status}.`;
+    }
+    case 'attendance-close':{
+      if(!l||!hasEnded(l,now))fail('Solo puedes cerrar la asistencia después de terminar la sesión.');
+      d.closed??=[];if(d.closed.includes(l.id))fail('La asistencia ya está cerrada.',409);
+      d.attendance=missing({...d,modules:d.modules.map(m=>({...m,lessons:m.lessons.filter(x=>x.id===l.id)}))},students,now);
+      d.closed.push(l.id);return 'Asistencia cerrada. Se registraron las inasistencias.';
+    }
+    case 'publish-template':{
+      const t=d.templates?.find(x=>x.id===v.id);
+      if(!t)fail('Selecciona una evaluación del banco.',404);
+      if(d.assignments.some(x=>x.template===t.id))fail('Esta evaluación ya fue publicada.',409);
+      const deadline=text(v.deadline,30);
+      if(deadline&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(deadline)||!day(deadline.slice(0,10))||!time(deadline.slice(11))||new Date(deadline+'-05:00')<=now))fail('El plazo debe ser una fecha futura de Colombia.');
+      d.assignments.push({...t,id:randomUUID(),template:t.id,publishedAt:now.toISOString(),teacher:user.id,deadline});
+      return `${t.type} publicado para los estudiantes.`;
+    }
+    case 'feedback':{
+      const note=text(v.note);
+      if(!student||!l||!reasons[v.kind]?.includes?.(v.reason)||(v.reason==='Otro'&&!note))fail('Selecciona el estudiante, la sesión y un motivo válido.');
+      d.feedback.push({student:student.id,lesson:l.id,kind:v.kind,reason:v.reason,note});
+      return 'Carita registrada.';
+    }
+    case 'assign':
+      if(!m||v.type!=='Actividad')fail('Selecciona el módulo y el tipo de evaluación.');
+      d.assignments.push({id:randomUUID(),module:m.id,type:v.type,title:needed(v.title,100),description:needed(v.description)});
+      return 'Evaluación publicada.';
+    case 'score':
+      if(!student||!d.assignments.some(x=>x.id===v.id))fail('La evaluación o el estudiante no existe.',404);
+      d.scores[sk]={value:number(v.score,0,100),comment:text(v.comment)};
+      return 'Calificación guardada.';
+    case 'read':
+      if(!all.some(x=>x.id===v.id))fail('La sesión no existe.',404);
+      d.read[recordKey(user.id,v.id)]=true;
+      return 'Clase marcada como revisada.';
+    case 'deliver':
+      const assignment=d.assignments.find(x=>x.id===v.id);
+      if(!assignment)fail('La evaluación no existe.',404);
+      if(assignment.deadline&&now>new Date(assignment.deadline+'-05:00'))fail('El plazo de entrega terminó.',409);
+      if(d.submissions[k]||d.scores[k])fail('Esta evaluación ya tiene un registro.',409);
+      d.submissions[k]={text:needed(v.text),date:new Intl.DateTimeFormat('es-CO',{dateStyle:'medium',timeZone:'America/Bogota'}).format(new Date())};
+      return 'Entrega registrada.';
+    case 'quiz-create':{
+      if(!m||!Array.isArray(v.topic)||v.topic.length>600)fail('Selecciona los temas del quiz.');
+      const selected=[...new Set(v.topic)];
+      const bank=selected.flatMap(key=>{
+        if(typeof key!=='string')fail('Tema inválido.');
+        const [id,index]=key.split('/');
+        const topic=m.lessons.find(l=>l.id===id)?.topics.find((_,i)=>String(i)===index);
+        if(!topic)fail('Uno de los temas ya no está disponible.');
+        return topic.q;
+      });
+      const count=number(v.count,1,bank.length);
+      if(!Number.isInteger(count))fail('Ingresa un número entero.');
+      const questions=shuffled(bank).slice(0,count).map(([text,answer,...wrong])=>{
+        const options=shuffled([answer,...wrong]);
+        return {text,options,correct:options.indexOf(answer)};
+      });
+      d.quizzes.push({id:randomUUID(),title:needed(v.title,100),module:m.id,lessonIds:[...new Set(selected.map(s=>s.split('/')[0]))],questions});
+      return 'Quiz publicado.';
+    }
+    case 'quiz-answer':{
+      const q=d.quizzes.find(x=>x.id===v.id);
+      if(!q)fail('El quiz no existe.',404);
+      if(d.scores[k])fail('El quiz ya fue respondido.',409);
+      const answers=q.questions.map((_,i)=>number(v['answer-'+i],0,2));
+      if(!answers.every(Number.isInteger))fail('Selecciona una opción por pregunta.');
+      const correct=q.questions.filter((item,i)=>item.correct===answers[i]).length;
+      d.scores[k]={value:Math.round(correct/q.questions.length*10000)/100,correct};
+      return 'Quiz calificado.';
+    }
+    case 'base':
+    case 'bonus':
+      if(!student||!m)fail('Selecciona un estudiante y un módulo.');
+      if(a==='base')d.bases[mk]=number(v.base,0,100);
+      else{
+        if(d.bases[mk]==null)fail('Guarda primero la nota base.');
+        d.bonuses[mk]={points:number(v.points,0,10),reason:needed(v.reason)};
+      }
+      return 'Nota del módulo actualizada.';
+  }
+}
