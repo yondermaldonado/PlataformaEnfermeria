@@ -162,10 +162,24 @@ function render(){
   if(!user){$('#app').innerHTML=login();return;}
   const content={inicio:adminView()?adminDashboard:dashboard,contenido:adminContent,cuentas:adminAccounts,banco:adminBank,grupo:groupView,cursos:courses,clase:lessonView,calendario:()=>title('Calendario de clases','Horarios de clase en Colombia.')+weeklyCalendar(),asistencia:attendance,caritas:feedback,evaluacion:quiz,actividad:()=>evalView('Actividad'),examen:()=>evalView('Examen'),proyecto:()=>evalView('Proyecto'),notas:grades,skills,perfil:()=>title('Mi perfil','Datos de tu cuenta del curso.')+panel(e(user.name),`<p>${e(user.email)}</p><p>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</p>`)};
   const active=page==='clase'?'cursos':page;
-  $('#app').innerHTML=`<div class="shell ${teacherView()?'teacher-shell':adminView()?'admin-shell':'student-shell'}"><aside class="sidebar">${brand}<nav aria-label="Navegación principal">${visibleNav().map(([id,icon,label])=>`<button class="nav ${id===active?'active':''}" ${id===active?'aria-current="page"':''} data-page="${id}"><span aria-hidden="true">${icon}</span>${label}</button>`).join('')}</nav><footer><small>Fundación IETDH Medical Duarte</small></footer></aside><div><header class="top"><strong class="portal-name">${teacherView()?'Portal Docentes':adminView()?'Portal Administración':'Portal Estudiantes'}</strong><button class="btn secondary" id="refresh-state" title="Actualizar información">↻ Actualizar</button><div class="profile"><span class="avatar" aria-hidden="true">${e(user.name.split(/\s+/).slice(0,2).map(n=>n[0]).join(''))}</span><div><strong>${e(user.name)}</strong><small>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</small></div></div><button class="btn secondary" id="logout">Cerrar sesión</button></header><main id="main">${(content[page]||dashboard)()}</main></div></div>`;
+  $('#app').innerHTML=`<div class="shell ${teacherView()?'teacher-shell':adminView()?'admin-shell':'student-shell'}"><a class="skip-link" href="#main">Ir al contenido</a><aside class="sidebar"><div class="sidebar-head">${brand}<button type="button" class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="main-nav">☰ Menú</button></div><div class="nav-heading">Espacio académico</div><nav id="main-nav" aria-label="Navegación principal">${visibleNav().map(([id,icon,label])=>`<button class="nav ${id===active?'active':''}" ${id===active?'aria-current="page"':''} data-page="${id}"><span aria-hidden="true">${icon}</span>${label}</button>`).join('')}</nav><footer><small>Fundación IETDH Medical Duarte</small></footer></aside><div><header class="top"><strong class="portal-name">${teacherView()?'Portal Docentes':adminView()?'Portal Administración':'Portal Estudiantes'}</strong><button class="btn secondary" id="refresh-state" title="Actualizar información">↻ Actualizar</button><div class="profile"><span class="avatar" aria-hidden="true">${e(user.name.split(/\s+/).slice(0,2).map(n=>n[0]).join(''))}</span><div><strong>${e(user.name)}</strong><small>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</small></div></div><button class="btn secondary" id="logout">Cerrar sesión</button></header><main id="main" tabindex="-1">${(content[page]||dashboard)()}</main></div></div>`;
   if($('#attendance-lesson'))$('#attendance-lesson').value=lessonChoice;
   if($('#reasons'))updateReasons();
   if($('#topic-options'))updateTopics();
+  addTableFilters();
+}
+function addTableFilters(){
+  document.querySelectorAll('#main .table').forEach(wrapper=>{
+    const rows=[...wrapper.querySelectorAll('tbody tr')];
+    if(rows.length<5)return;
+    const tools=document.createElement('div');tools.className='table-tools';
+    tools.innerHTML='<label>Buscar en esta tabla<input type="search" placeholder="Escribe para filtrar…"></label><small aria-live="polite"></small>';
+    wrapper.before(tools);
+    const search=tools.querySelector('input'),count=tools.querySelector('small');
+    const normalize=text=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    const filter=()=>{const term=normalize(search.value.trim());let visible=0;rows.forEach(row=>{row.hidden=!normalize(row.textContent).includes(term);if(!row.hidden)visible++;});count.textContent=`${visible} de ${rows.length} registros`;};
+    search.addEventListener('input',filter);filter();
+  });
 }
 function updateReasons(){
   const f=$('[data-action=feedback]');
@@ -340,6 +354,7 @@ document.addEventListener('change',event=>{if(event.target.closest('form'))editi
 document.addEventListener('click',async event=>{
   const b=event.target.closest('button');
   if(!b)return;
+  if(b.id==='menu-toggle'){const open=b.closest('.sidebar').classList.toggle('menu-open');b.setAttribute('aria-expanded',String(open));return;}
   if(b.dataset.page&&user){try{receive(await api('state'));}catch(error){notification(error.message);}if(user)go(b.dataset.page,b.dataset.id);return;}
   if(b.id==='toggle-registration'){registering=!registering;render();}
   if(b.id==='refresh-state'){try{receive(await api('state'));render();notification('Información actualizada.');}catch(error){notification(error.message);}return;}
