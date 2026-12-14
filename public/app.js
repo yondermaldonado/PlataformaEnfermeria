@@ -65,7 +65,7 @@ function login(){
 function dashboard(){
   if(teacherView())return teacherDashboard();
   const own=data.feedback,rows=lessons.map(l=>attendanceRow(l,user.id));
-  const evals=[...data.assignments,...data.quizzes];
+  const evals=[...data.assignments,...data.quizzes].filter(a=>!a.unpublished);
   const pending=evals.filter(a=>!data.submissions[a.id+'/'+user.id]&&!data.scores[a.id+'/'+user.id]).length;
   const finalGrades=modules.map(m=>grade(data.bases[m.id+'/'+user.id],data.bonuses[m.id+'/'+user.id]?.points||0)).filter(x=>x!==null);
   const avg=finalGrades.length?(finalGrades.reduce((a,b)=>a+b,0)/finalGrades.length).toFixed(1):'—';
@@ -75,7 +75,7 @@ function dashboard(){
 }
 function upcomingWork(){
   const now=new Date();
-  const upcoming=data.assignments.filter(a=>a.deadline&&!data.submissions[scoreKey(a.id,user.id)]&&!data.scores[scoreKey(a.id,user.id)]&&new Date(a.deadline+'-05:00')>=now).sort((a,b)=>a.deadline.localeCompare(b.deadline));
+  const upcoming=data.assignments.filter(a=>!a.unpublished&&a.deadline&&!data.submissions[scoreKey(a.id,user.id)]&&!data.scores[scoreKey(a.id,user.id)]&&new Date(a.deadline+'-05:00')>=now).sort((a,b)=>a.deadline.localeCompare(b.deadline));
   return panel('Próximas entregas',upcoming.length?upcoming.slice(0,5).map(a=>`<div class="row listrow"><div><strong>${e(a.title)}</strong><p>${moduleName(a.module)} · ${e(a.deadline.replace('T',' '))} (Colombia)</p></div>${btn('Abrir',a.type==='Proyecto'?'proyecto':a.type==='Examen'?'examen':'actividad',a.id,true)}</div>`).join(''):empty('No tienes entregas próximas con fecha límite registrada.'));
 }
 function classRow(l){
@@ -116,38 +116,45 @@ function feedback(){
 }
 const reasons={happy:['Participación en clase','Realización de una actividad','Trabajo en equipo','Puntualidad','Otro'],sad:['Mal comportamiento','Falta de respeto','Uso de distractores','Otro']};
 const scoreKey=(id,s)=>`${id}/${s}`;
+const publicationBadge=a=>`<span class="pill ${a.unpublished?'orange':'green'}">${a.unpublished?'Despublicado':'Publicado'}</span>`;
+function publicationControls(a,isQuiz=false){
+  if(!teacherView())return '';
+  const history=[data.scores,data.submissions].some(map=>Object.keys(map).some(k=>k.startsWith(a.id+'/')));
+  const id=hidden('id',a.id);
+  return panel('Gestionar publicación',`<div class="stack">${publicationBadge(a)}<p>${a.unpublished?'No admite nuevas respuestas. Los registros existentes se conservan.':'Disponible para los estudiantes.'}</p>${form(a.unpublished?'evaluation-republish':'evaluation-unpublish',id+submit(a.unpublished?'Volver a publicar':'Despublicar'))}${history?empty('Tiene historial académico: no se puede editar ni eliminar.'): `<details><summary>Editar ${isQuiz?'título del quiz':'evaluación'}</summary>${form('evaluation-edit',id+input('title','Título','text',`maxlength="100" value="${e(a.title)}"`)+(isQuiz?'':`<label>Descripción<textarea name="description" maxlength="4000" required>${e(a.description)}</textarea></label>`)+submit('Guardar cambios'))}</details>${form('evaluation-delete',id+'<div><button class="btn secondary">Eliminar evaluación</button></div>')}`}</div>`);
+}
 function evalView(type){
   const items=data.assignments.filter(a=>a.type===type);
   const a=items.find(x=>x.id===detail);
   const route=type==='Actividad'?'actividad':type==='Proyecto'?'proyecto':'examen';
   if(a){
     return `<div>${btn('Volver al listado',route,'',true)}</div>`+title(e(a.title),moduleName(a.module))+
-      panel('Instrucciones',`<div class="row"><span class="pill blue">${e(a.difficulty||a.type)}</span>${a.deadline?`<small>Entrega hasta: ${e(a.deadline.replace('T',' '))} (Colombia)</small>`:''}</div><p class="preserve">${e(a.description)}</p>`)+
+      publicationControls(a)+panel('Instrucciones',`<div class="row"><span class="pill blue">${e(a.difficulty||a.type)}</span>${a.deadline?`<small>Entrega hasta: ${e(a.deadline.replace('T',' '))} (Colombia)</small>`:''}</div><p class="preserve">${e(a.description)}</p>`)+
       (teacherView()?panel('Entregas y calificación',students.map(s=>{
         const k=scoreKey(a.id,s.id),delivery=data.submissions[k],score=data.scores[k];
         return `<section class="listrow stack"><h3>${e(s.name)}</h3>${delivery?`<p>${e(delivery.text)}</p><small>Entregado el ${e(delivery.date)}</small>`:empty('Sin entrega registrada.')}${form('score',`<input type="hidden" name="student" value="${s.id}">${input('score','Nota sobre 100','number',`min="0" max="100" step="0.01" value="${score?.value??''}"`)}${area('comment','Comentario del docente',false)}${score?.comment?`<p>Comentario actual: ${e(score.comment)}</p>`:''}${submit('Guardar nota')}`)}</section>`;
       }).join('')):(()=>{
         const k=scoreKey(a.id,user.id),delivery=data.submissions[k],score=data.scores[k];
-        return panel('Mi entrega',delivery?`<p>${e(delivery.text)}</p><small>Entregado el ${e(delivery.date)}</small>`:score?empty('Calificada por el docente.'):form('deliver',area('text','Escribe tu respuesta o pega el enlace a tu evidencia')+submit('Enviar entrega')))+(score?panel('Calificación',`<span class="pill green">${score.value} / 100</span>${score.comment?`<p>${e(score.comment)}</p>`:''}`):'');
+        return panel('Mi entrega',delivery?`<p>${e(delivery.text)}</p><small>Entregado el ${e(delivery.date)}</small>`:score?empty('Calificada por el docente.'):a.unpublished?empty('Esta evaluación está despublicada.'):form('deliver',area('text','Escribe tu respuesta o pega el enlace a tu evidencia')+submit('Enviar entrega')))+(score?panel('Calificación',`<span class="pill green">${score.value} / 100</span>${score.comment?`<p>${e(score.comment)}</p>`:''}`):'');
       })());
   }
   return title(type==='Actividad'?'Actividades':type==='Proyecto'?'Proyectos':'Exámenes',teacherView()?'Selecciona una evaluación y registra las calificaciones.':'Revisa las evaluaciones asignadas y el estado de tus entregas.')+
     (teacherView()&&type==='Actividad'?panel('Publicar '+type.toLowerCase(),form('assign',`<input type="hidden" name="type" value="${type}"><div class="grid">${mod()}${input('title','Título','text','maxlength="100"')}</div>${area('description','Descripción e instrucciones')}${submit('Publicar')}`)):'')+
     (teacherView()&&type!=='Actividad'?launchBank(type):'')+
-    panel('Publicados',items.length?items.map(a=>{const k=scoreKey(a.id,user.id);const score=data.scores[k];return `<div class="row listrow"><div><strong>${e(a.title)}</strong><p>${moduleName(a.module)}${a.difficulty?' · '+e(a.difficulty):''}${teacherView()?'':score?' · '+score.value+'/100':data.submissions[k]?' · Entregada':' · Pendiente'}</p></div>${btn('Abrir',route,a.id,true)}</div>`;}).join(''):empty('Todavía no hay evaluaciones de este tipo.'));
+    panel(teacherView()?'Evaluaciones':'Evaluaciones disponibles e historial',items.length?items.map(a=>{const k=scoreKey(a.id,user.id);const score=data.scores[k];return `<div class="row listrow"><div><strong>${e(a.title)}</strong> ${a.unpublished||teacherView()?publicationBadge(a):''}<p>${moduleName(a.module)}${a.difficulty?' · '+e(a.difficulty):''}${teacherView()?'':score?' · '+score.value+'/100':data.submissions[k]?' · Entregada':' · Pendiente'}</p></div>${btn('Abrir',route,a.id,true)}</div>`;}).join(''):empty('Todavía no hay evaluaciones de este tipo.'));
 }
 function quiz(){
   const q=data.quizzes.find(x=>x.id===detail);
   if(q){
     const score=data.scores[scoreKey(q.id,user.id)];
     return `<div>${btn('Volver a quices','evaluacion','',true)}</div>`+title(e(q.title),moduleName(q.module))+
-      (teacherView()?panel('Resultados del grupo',table(['Estudiante','Nota sobre 100'],students.map(s=>[e(s.name),data.scores[scoreKey(q.id,s.id)]?.value??'Pendiente'])))
+      publicationControls(q,true)+(teacherView()?panel('Resultados del grupo',table(['Estudiante','Nota sobre 100'],students.map(s=>[e(s.name),data.scores[scoreKey(q.id,s.id)]?.value??'Pendiente'])))
       :score?panel('Resultado',`<span class="pill green">${score.value} / 100</span><p>${score.correct} de ${q.questions.length} respuestas correctas.</p>`)
-      :panel('Preguntas',form('quiz-answer',q.questions.map((item,i)=>`<fieldset><legend>${i+1}. ${e(item.text)}</legend><div class="stack">${item.options.map((option,j)=>`<label class="option"><input type="radio" name="answer-${i}" value="${j}" required>${e(option)}</label>`).join('')}</div></fieldset>`).join('')+submit('Enviar respuestas'))));
+      :q.unpublished?empty('Este quiz está despublicado.'):panel('Preguntas',form('quiz-answer',q.questions.map((item,i)=>`<fieldset><legend>${i+1}. ${e(item.text)}</legend><div class="stack">${item.options.map((option,j)=>`<label class="option"><input type="radio" name="answer-${i}" value="${j}" required>${e(option)}</label>`).join('')}</div></fieldset>`).join('')+submit('Enviar respuestas'))));
   }
   return title('Quices',teacherView()?'Elige las clases y los temas para publicar preguntas de selección única.':'Responde los quices publicados y consulta tus resultados.')+
     (teacherView()?panel('Crear quiz',form('quiz-create',input('title','Título','text','maxlength="100"')+mod()+`<div id="topic-options" class="stack"></div>${input('count','Cantidad de preguntas','number','min="1" step="1"')}<p id="question-limit"></p>${submit('Publicar quiz')}`)):'')+
-    panel('Quices publicados',data.quizzes.length?data.quizzes.map(q=>`<div class="row listrow"><div><strong>${e(q.title)}</strong><p>${moduleName(q.module)} · ${q.questions.length} preguntas${!teacherView()&&data.scores[scoreKey(q.id,user.id)]?' · Resuelto':''}</p></div>${btn('Abrir quiz','evaluacion',q.id,true)}</div>`).join(''):empty('Todavía no hay quices publicados.'));
+    panel(teacherView()?'Quices':'Quices disponibles e historial',data.quizzes.length?data.quizzes.map(q=>`<div class="row listrow"><div><strong>${e(q.title)}</strong> ${q.unpublished||teacherView()?publicationBadge(q):''}<p>${moduleName(q.module)} · ${q.questions.length} preguntas${!teacherView()&&data.scores[scoreKey(q.id,user.id)]?' · Resuelto':''}</p></div>${btn('Abrir quiz','evaluacion',q.id,true)}</div>`).join(''):empty('Todavía no hay quices publicados.'));
 }
 function grades(){
   const ids=teacherView()?students:[user];
@@ -237,7 +244,7 @@ function weeklyCalendar(){
 }
 function teacherDashboard(){
   return `<section class="teacher-heading"><span class="eyebrow">Programa de Enfermería</span><h1>Portal docente</h1><p>Consulta el horario y abre una sesión para gestionar tu grupo.</p></section>
-    ${metrics([['cursos','Módulos asignados',modules.length,'cursos'],['cuentas','Estudiantes',students.length,'grupo'],['calendario','Clases esta semana',lessons.filter(l=>weekDays().includes(l.day)).length,'calendario'],['actividad','Evaluaciones publicadas',data.assignments.length+data.quizzes.length,'actividad']])}<div class="teacher-home">${weeklyCalendar()}${panel('Cursos asignados',moduleCards())}</div>`;
+    ${metrics([['cursos','Módulos asignados',modules.length,'cursos'],['cuentas','Estudiantes',students.length,'grupo'],['calendario','Clases esta semana',lessons.filter(l=>weekDays().includes(l.day)).length,'calendario'],['actividad','Evaluaciones publicadas',[...data.assignments,...data.quizzes].filter(a=>!a.unpublished).length,'actividad']])}<div class="teacher-home">${weeklyCalendar()}${panel('Cursos asignados',moduleCards())}</div>`;
 }
 function moduleCards(){
   return modules.map(m=>{
@@ -421,6 +428,7 @@ document.addEventListener('submit',async event=>{
   const f=event.target,action=f.dataset.action;
   if(!action)return;
   event.preventDefault();
+  if(action==='evaluation-unpublish'&&!window.confirm('¿Despublicar? Se conservarán las respuestas y notas existentes.'))return;
   if(action.endsWith('-delete')&&!window.confirm('¿Eliminar este contenido del curso?'))return;
   const fields=new FormData(f,event.submitter);
   const values={...Object.fromEntries(fields),action};
@@ -437,7 +445,8 @@ document.addEventListener('submit',async event=>{
   try{
     const result=await api(['review','accounts','account-status'].includes(action)?action:'action',values);
     receive(result);editing=false;
-    if(action==='module-delete'||action==='module-save'&&!values.module)go('contenido');
+    if(action==='evaluation-delete')go(page);
+    else if(action==='module-delete'||action==='module-save'&&!values.module)go('contenido');
     else if(action.startsWith('lesson-'))go('contenido',values.module);
     else render();
     if(action==='attendance')$('[name=code]')?.focus();
