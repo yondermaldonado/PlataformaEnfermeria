@@ -42,3 +42,15 @@ body{line-height:1.5}h1{font-size:clamp(1.65rem,3vw,2.25rem);line-height:1.2}h2{
 .shell .table td form{display:inline-flex;margin:4px 0 4px 8px}
 .shell .table td .btn{white-space:normal}
 @media(max-width:760px){.course-context>div{gap:8px}.course-shortcuts .btn{flex:1 1 140px}.shell .table td form{margin-left:0}}
+
+/* V6.2 – academic workspace */
+.course-hero{padding:28px 32px;background:linear-gradient(125deg,#123b68,#1764a8);color:#fff;border-radius:18px;display:flex;align-items:flex-start;justify-content:space-between;gap:20px}
+.course-hero h1{font-size:clamp(1.7rem,3vw,2.5rem);letter-spacing:-.035em}.course-hero p,.course-hero .eyebrow{color:#e0edff}.course-hero p{margin-top:8px}
+.course-section{display:grid;gap:18px;margin:8px 0 12px}.course-section h2{color:var(--navy)}
+.course-grid,.evaluation-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));gap:20px}
+.course-tile,.evaluation-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px;display:flex;flex-direction:column;gap:12px;box-shadow:0 5px 18px #123b6809;min-width:0}
+.course-tile[hidden]{display:none}.course-tile-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.course-tile h2{font-size:1.28rem}.course-tile>div:last-child{margin-top:auto}.course-symbol{padding:14px;border-radius:14px;background:#e7f2ff;color:#1764bd}
+.course-progress{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin:10px 0}.course-progress span{font-size:.84rem;color:var(--muted)}.course-progress progress{grid-column:1/-1;width:100%;height:9px;accent-color:#1764bd}
+.course-search{max-width:520px}.evaluation-card .btn{align-self:flex-start}.evaluation-card .quiz-score{font-size:1.5rem;color:#08794e}.evaluation-card small{color:var(--muted);line-height:1.5}
+.module-detail{border:1px solid var(--line);padding:16px;border-radius:12px}.module-detail summary{font-weight:650;color:var(--navy);cursor:pointer}.module-detail[open] summary{margin-bottom:18px}.module-detail form+form{border-top:1px solid var(--line);padding-top:16px}
+@media(max-width:760px){.course-hero{padding:20px;flex-direction:column}.course-grid,.evaluation-grid{gap:12px}.course-tile,.evaluation-card{padding:18px}}
