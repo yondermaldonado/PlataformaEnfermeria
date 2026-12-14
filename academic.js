@@ -20,6 +20,10 @@ const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&new Date(d).toJ
 const remove=(items,id)=>items.splice(items.findIndex(item=>item.id===id),1);
 const lessons=d=>d.modules.flatMap(m=>m.lessons.map(l=>({...l,module:m.id})));
 const recordKey=(a,b)=>`${a}/${b}`;
+const managementActions=new Set(['evaluation-unpublish','evaluation-republish','evaluation-edit','evaluation-delete']);
+const evaluation=(d,id)=>[...d.quizzes,...d.assignments].find(x=>x.id===id);
+const hasHistory=(d,id)=>[d.scores,d.submissions].some(map=>Object.keys(map).some(k=>k.startsWith(id+'/')));
+const visibleEvaluation=(d,x,id)=>!x.unpublished||Boolean(d.scores[recordKey(x.id,id)]||d.submissions[recordKey(x.id,id)]);
 export function emptyState(modules){
   return {modules,templates:[],closed:[],attendance:[],feedback:[],assignments:[],quizzes:[],submissions:{},scores:{},bases:{},bonuses:{},read:{}};
 }
@@ -54,7 +58,7 @@ export function view(d,user,students,now=new Date()){
   if(user.role==='teacher')return {...d,modules,quizzes,students};
   const own=items=>items.filter(x=>x.student===user.id);
   const ownMap=map=>Object.fromEntries(Object.entries(map).filter(([k])=>k.endsWith('/'+user.id)));
-  return {...d,modules,quizzes,templates:[],students:[],attendance:own(d.attendance),feedback:own(d.feedback),
+  return {...d,modules,assignments:d.assignments.filter(x=>visibleEvaluation(d,x,user.id)),quizzes:quizzes.filter(x=>visibleEvaluation(d,x,user.id)),templates:[],students:[],attendance:own(d.attendance),feedback:own(d.feedback),
     scores:ownMap(d.scores),submissions:ownMap(d.submissions),bases:ownMap(d.bases),bonuses:ownMap(d.bonuses),
     read:Object.fromEntries(Object.entries(d.read).filter(([k])=>k.startsWith(user.id+'/')))};
 }
@@ -114,7 +118,7 @@ function manage(d,a,v){
 }
 const permissions={
   admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers']),
-  teacher:new Set(['attendance','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close']),
+  teacher:new Set(['attendance','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close',...managementActions]),
   student:new Set(['read','deliver','quiz-answer'])
 };
 function shuffled(items){
@@ -128,11 +132,28 @@ export function apply(d,user,students,a,v,now=new Date()){
   const all=lessons(d),l=all.find(x=>x.id===v.lesson),m=d.modules.find(x=>x.id===v.module);
   if(user.role==='teacher'){
     // Resolve the target from the action itself, not an unrelated module supplied by the client.
-    const expected=['attendance','attendance-close','feedback'].includes(a)?d.modules.find(x=>x.id===l?.module):['score','publish-template'].includes(a)?d.modules.find(x=>x.id===(a==='score'?d.assignments:d.templates||[]).find(x=>x.id===v.id)?.module):m;
+    const expected=managementActions.has(a)?d.modules.find(x=>x.id===evaluation(d,v.id)?.module):['attendance','attendance-close','feedback'].includes(a)?d.modules.find(x=>x.id===l?.module):['score','publish-template'].includes(a)?d.modules.find(x=>x.id===(a==='score'?d.assignments:d.templates||[]).find(x=>x.id===v.id)?.module):m;
     if(!expected||!canTeach(expected,user.id))fail('No tienes asignado este módulo.',403);
   }
   const student=students.find(s=>s.id===v.student);
   const k=recordKey(v.id,user.id),sk=recordKey(v.id,student?.id),mk=recordKey(m?.id,student?.id);
+  if(managementActions.has(a)){
+    const item=evaluation(d,v.id);
+    if(!item)fail('La evaluación no existe.',404);
+    if(a==='evaluation-unpublish'){item.unpublished=true;return 'Evaluación despublicada.';}
+    if(a==='evaluation-republish'){delete item.unpublished;return 'Evaluación publicada nuevamente.';}
+    if(hasHistory(d,item.id))fail('La evaluación tiene entregas o calificaciones y no se puede editar ni eliminar.',409);
+    if(a==='evaluation-delete'){remove(d.quizzes.includes(item)?d.quizzes:d.assignments,item.id);return 'Evaluación eliminada.';}
+    const title=needed(v.title,100);
+    if(d.quizzes.includes(item)){
+      // Only the title is editable; the generated questions remain unchanged.
+      item.title=title;
+    }else{
+      const description=needed(v.description);
+      item.title=title;item.description=description;
+    }
+    return 'Evaluación actualizada.';
+  }
   switch(a){
     case 'attendance':{
       const s=students.find(x=>x.id===text(v.code,40).toUpperCase());
@@ -180,6 +201,7 @@ export function apply(d,user,students,a,v,now=new Date()){
     case 'deliver':
       const assignment=d.assignments.find(x=>x.id===v.id);
       if(!assignment)fail('La evaluación no existe.',404);
+      if(assignment.unpublished)fail('Esta evaluación está despublicada.',409);
       if(assignment.deadline&&now>new Date(assignment.deadline+'-05:00'))fail('El plazo de entrega terminó.',409);
       if(d.submissions[k]||d.scores[k])fail('Esta evaluación ya tiene un registro.',409);
       d.submissions[k]={text:needed(v.text),date:new Intl.DateTimeFormat('es-CO',{dateStyle:'medium',timeZone:'America/Bogota'}).format(new Date())};
@@ -206,6 +228,7 @@ export function apply(d,user,students,a,v,now=new Date()){
     case 'quiz-answer':{
       const q=d.quizzes.find(x=>x.id===v.id);
       if(!q)fail('El quiz no existe.',404);
+      if(q.unpublished)fail('Este quiz está despublicado.',409);
       if(d.scores[k])fail('El quiz ya fue respondido.',409);
       const answers=q.questions.map((_,i)=>number(v['answer-'+i],0,2));
       if(!answers.every(Number.isInteger))fail('Selecciona una opción por pregunta.');
