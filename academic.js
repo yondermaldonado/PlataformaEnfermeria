@@ -1,6 +1,6 @@
 
 import { randomUUID, randomInt } from 'node:crypto';
-import {defaultWeights,validateWeights,calculateGrade,addBonus} from './academic-rules-v6.js';
+import {defaultWeights,validateWeights,calculateGrade,addBonus,quizStartAllowed} from './academic-rules-v6.js';
 
 export const reasons={
   happy:['Participación en clase','Realización de una actividad','Trabajo en equipo','Puntualidad','Otro'],
@@ -21,10 +21,10 @@ const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&new Date(d).toJ
 const remove=(items,id)=>items.splice(items.findIndex(item=>item.id===id),1);
 const lessons=d=>d.modules.flatMap(m=>m.lessons.map(l=>({...l,module:m.id})));
 const recordKey=(a,b)=>`${a}/${b}`;
-const managementActions=new Set(['evaluation-unpublish','evaluation-republish','evaluation-edit','evaluation-delete','evaluation-deadline']);
+const managementActions=new Set(['evaluation-unpublish','evaluation-republish','evaluation-edit','evaluation-delete','evaluation-deadline','quiz-reopen']);
 const evaluation=(d,id)=>[...d.quizzes,...d.assignments].find(x=>x.id===id);
 const hasHistory=(d,id)=>[d.scores,d.submissions].some(map=>Object.keys(map).some(k=>k.startsWith(id+'/')));
-const visibleEvaluation=(d,x,id)=>!x.unpublished||Boolean(d.scores[recordKey(x.id,id)]||d.submissions[recordKey(x.id,id)]);
+const visibleEvaluation=(d,x,id)=>!x.unpublished||Boolean(x.exceptions?.[id])||Boolean(d.scores[recordKey(x.id,id)]||d.submissions[recordKey(x.id,id)]);
 export function emptyState(modules){
   return {modules,templates:[],closed:[],attendance:[],feedback:[],assignments:[],quizzes:[],submissions:{},scores:{},bases:{},bonuses:{},read:{}};
 }
@@ -61,7 +61,12 @@ export function view(d,user,students,now=new Date()){
   d={...d,bases:calculated};
   const modules=d.modules.map(m=>({...m,teacherIds:user.role==='admin'?m.teacherIds:undefined,lessons:m.lessons.map(l=>({...l,topics:l.topics.map(t=>({...t,q:user.role==='admin'?t.q:t.q.map(()=>null)}))}))}));
   if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students:[]};
-  const quizzes=d.quizzes.map(q=>({...q,questions:q.questions.map(({text,options})=>({text,options}))}));
+  const quizzes=d.quizzes.map(q=>{
+    const {exceptions,starts,...safe}=q;
+    if(user.role==='teacher')return {...safe,questions:q.questions.map(({text,options})=>({text,options}))};
+    const score=d.scores[recordKey(q.id,user.id)],started=Boolean(starts?.[user.id]);
+    return {...safe,exceptions:exceptions?.[user.id]?{[user.id]:exceptions[user.id]}:undefined,startDeadline:exceptions?.[user.id]?.deadline??q.startDeadline,canStart:quizStartAllowed(q,user.id,now),started,questions:score||started&&!q.unpublished||started&&exceptions?.[user.id]?q.questions.map(({text,options})=>({text,options})):[] ,questionCount:q.questions.length};
+  });
   if(user.role==='teacher')return {...d,modules,quizzes,students};
   const own=items=>items.filter(x=>x.student===user.id);
   const ownMap=map=>Object.fromEntries(Object.entries(map).filter(([k])=>k.endsWith('/'+user.id)));
@@ -131,7 +136,7 @@ function manage(d,a,v){
 const permissions={
   admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights']),
   teacher:new Set(['attendance','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close',...managementActions]),
-  student:new Set(['read','deliver','quiz-answer'])
+  student:new Set(['read','deliver','quiz-answer','quiz-start'])
 };
 function shuffled(items){
   const result=[...items];
@@ -152,6 +157,14 @@ export function apply(d,user,students,a,v,now=new Date()){
   if(managementActions.has(a)){
     const item=evaluation(d,v.id);
     if(!item)fail('La evaluación no existe.',404);
+    if(a==='quiz-reopen'){
+      if(!d.quizzes.includes(item)||!student)fail('Selecciona un quiz y estudiante válidos.');
+      if(d.scores[sk])fail('El estudiante ya tiene una nota; no se borrará su historial.',409);
+      const deadline=needed(v.deadline,30);
+      if(!day(deadline.slice(0,10))||deadline[10]!=='T'||!time(deadline.slice(11))||new Date(deadline+'-05:00')<=now)fail('Selecciona una fecha futura de Colombia.');
+      item.exceptions??={};item.exceptions[student.id]={deadline};
+      return 'Quiz habilitado para el estudiante seleccionado.';
+    }
     if(a==='evaluation-deadline'){
       const deadline=needed(v.deadline,30);
       if(!day(deadline.slice(0,10))||deadline[10]!=='T'||!time(deadline.slice(11))||new Date(deadline+'-05:00')<=now)fail('Selecciona una fecha futura de Colombia.');
@@ -227,6 +240,10 @@ export function apply(d,user,students,a,v,now=new Date()){
     case 'quiz-create':{
       if(!m||!Array.isArray(v.topic)||v.topic.length>600)fail('Selecciona los temas del quiz.');
       const selected=[...new Set(v.topic)];
+      const session=m.lessons.find(l=>l.id===v.lesson);
+      if(!session||!selected.length||selected.some(key=>typeof key!=='string'||key.split('/')[0]!==session.id))fail('Selecciona temas de una sola sesión.');
+      const startDeadline=needed(v.deadline,30);
+      if(!day(startDeadline.slice(0,10))||startDeadline[10]!=='T'||!time(startDeadline.slice(11))||new Date(startDeadline+'-05:00')<=now)fail('Selecciona un plazo futuro de Colombia.');
       const bank=selected.flatMap(key=>{
         if(typeof key!=='string')fail('Tema inválido.');
         const [id,index]=key.split('/');
@@ -240,13 +257,20 @@ export function apply(d,user,students,a,v,now=new Date()){
         const options=shuffled([answer,...wrong]);
         return {text,options,correct:options.indexOf(answer)};
       });
-      d.quizzes.push({id:randomUUID(),title:needed(v.title,100),module:m.id,lessonIds:[...new Set(selected.map(s=>s.split('/')[0]))],questions});
+      d.quizzes.push({id:randomUUID(),title:needed(v.title,100),module:m.id,lessonIds:[session.id],lesson:session.id,startDeadline,questions});
       return 'Quiz publicado.';
+    }
+    case 'quiz-start':{
+      const q=d.quizzes.find(x=>x.id===v.id);
+      if(!q)fail('Quiz inexistente.',404);
+      if(d.scores[k]||!quizStartAllowed(q,user.id,now))fail('El quiz no está disponible.',409);
+      q.starts??={};q.starts[user.id]??=now.toISOString();return 'Quiz iniciado.';
     }
     case 'quiz-answer':{
       const q=d.quizzes.find(x=>x.id===v.id);
       if(!q)fail('El quiz no existe.',404);
-      if(q.unpublished)fail('Este quiz está despublicado.',409);
+      if(q.unpublished&&!q.exceptions?.[user.id])fail('Este quiz está despublicado.',409);
+      if(q.startDeadline&&!q.starts?.[user.id])fail('Debes iniciar el quiz dentro del plazo.',409);
       if(d.scores[k])fail('El quiz ya fue respondido.',409);
       const answers=q.questions.map((_,i)=>number(v['answer-'+i],0,2));
       if(!answers.every(Number.isInteger))fail('Selecciona una opción por pregunta.');
