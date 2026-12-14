@@ -34,11 +34,12 @@ const navigation=[
   ['actividad','▧','Actividades'],['examen','✎','Exámenes'],['proyecto','▱','Proyectos'],
   ['notas','▥','Notas del curso'],['caritas','☺','Puntos de clase'],['skills','◇','Skills'],['perfil','◯','Mi perfil']
 ];
-let managementOpen=false;
+let managementOpen=false,courseId='',fullData=null;
+const phaseNames={active:'En desarrollo',scheduled:'Programado',grace:'Ajuste de notas',closed:'Finalizado',inactive:'Desactivado'};
+const coursePages=['cursos','clase','calendario','asistencia','actividad','evaluacion','examen','proyecto','notas','caritas','skills','grupo'];
 const visibleNav=()=>adminView()
   ?[['inicio','▤','Solicitudes'+(requests.some(r=>r.status==='pending')?' ('+requests.filter(r=>r.status==='pending').length+')':'')],['cuentas','◉','Estudiantes y docentes'],['gestion','▧','Gestión general'],...(managementOpen||['gestion','catalogo','salones','asignaciones','contenido'].includes(page)?[['catalogo','▤','↳ Cursos'],['salones','▤','↳ Salones'],['asignaciones','▤','↳ Asignaciones'],['contenido','▧','↳ Módulos y sesiones']]:[]),['banco','✎','Banco de evaluaciones'],['perfil','◯','Mi perfil']]
-  :navigation.filter(([id])=>id!=='skills'||!teacherView()).map(row=>teacherView()&&row[0]==='cursos'?[row[0],row[1],'Módulos del curso']:row)
-    .concat(teacherView()?[['grupo','◉','Estudiantes']]:[]);
+  :courseId?[['inicio','⌂','Menú principal'],['cursos','▤','Resumen del curso'],...navigation.filter(([id])=>!['inicio','cursos','perfil'].includes(id)&&(id!=='skills'||!teacherView())),...(teacherView()?[['grupo','◉','Estudiantes']]:[])]:navigation.filter(([id])=>['inicio','cursos','calendario','perfil'].includes(id));
 const notification=message=>{const n=$('#notice');n.textContent=message;clearTimeout(notification.timer);notification.timer=setTimeout(()=>n.textContent='',4200);};
 
 const readCount=(s,m)=>m.lessons.filter(l=>data.read[`${s}/${l.id}`]).length;
@@ -85,10 +86,9 @@ function classRow(l){
   return `<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${date(l.day)} · ${l.start} a ${l.end}</p></div>${btn('Ver clase','clase',l.id,true)}</div>`;
 }
 function courses(){
-  if(teacherView())return teacherCourses();
   const m=modules.find(item=>item.id===detail);
-  if(m)return title(e(m.name),e(m.desc))+panel('Sesiones del módulo',lessons.filter(l=>l.module===m.id).map(classRow).join(''))+`<div>${btn('Todos los cursos','cursos','',true)}</div>`;
-  return title('Cursos','Consulta los módulos, horarios y materiales de Enfermería.')+`<div class="grid">${modules.map(m=>`<article class="panel stack"><span class="pill blue">${m.icon} Enfermería</span><h2>${e(m.name)}</h2><p>${e(m.desc)}</p>${!teacherView()?`<label>Clases revisadas ${readCount(user.id,m)}/${m.lessons.length}<progress value="${readCount(user.id,m)}" max="${Math.max(1,m.lessons.length)}"></progress></label>`:''}<div>${btn('Ver módulo','cursos',m.id)}</div></article>`).join('')}</div>`;
+  if(m)return title(e(m.name),e(m.desc))+panel('Información del curso',`<p>${e(m.classroomName||'')} · ${e(phaseNames[m.phase]||'En desarrollo')}</p><p>${m.startDay?date(m.startDay):'Inicio sin definir'} — ${m.endDay?date(m.endDay):'Fin sin definir'}</p>`)+`<div class="course-shortcuts">${['actividad','examen','proyecto','notas','asistencia'].map((p,i)=>btn(['Actividades y quices','Exámenes','Proyectos','Calificaciones','Asistencias'][i],p,'',true)).join('')}</div>`+panel('Sesiones del curso',lessons.filter(l=>l.module===m.id).map(classRow).join('')||empty('No hay sesiones programadas.'));
+  return title('Mis cursos','Selecciona un curso para consultar sus actividades, notas y sesiones.')+`<div class="grid">${modules.map(m=>`<article class="panel stack"><span class="pill blue">${e(phaseNames[m.phase]||'En desarrollo')}</span><h2>${e(m.name)}</h2><p>${e(m.classroomName||'')} · ${m.lessons.length} sesiones</p><p>${e(m.desc)}</p>${!teacherView()?`<label>Clases revisadas ${readCount(user.id,m)}/${m.lessons.length}<progress value="${readCount(user.id,m)}" max="${Math.max(1,m.lessons.length)}"></progress></label>`:''}<div>${btn('Abrir curso','cursos',m.id)}</div></article>`).join('')}</div>`;
 }
 function lessonView(){
   if(teacherView())return teacherLesson();
@@ -183,8 +183,8 @@ function skills(){
 function render(){
   if(!user){$('#app').innerHTML=login();return;}
   const content={inicio:adminView()?adminDashboard:dashboard,contenido:adminContent,gestion:managementHome,catalogo:courseCatalog,salones:classroomCatalog,asignaciones:offeringCatalog,cuentas:adminAccounts,banco:adminBank,grupo:groupView,cursos:courses,clase:lessonView,calendario:()=>title('Calendario de clases','Horarios de clase en Colombia.')+weeklyCalendar(),asistencia:attendance,caritas:feedback,evaluacion:quiz,actividad:()=>evalView('Actividad'),examen:()=>evalView('Examen'),proyecto:()=>evalView('Proyecto'),notas:grades,skills,perfil:()=>title('Mi perfil','Datos de tu cuenta del curso.')+panel(e(user.name),`<p>${e(user.email)}</p><p>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</p>`)};
-  const active=page==='clase'?'cursos':page;
-  $('#app').innerHTML=`<div class="shell ${teacherView()?'teacher-shell':adminView()?'admin-shell':'student-shell'}"><a class="skip-link" href="#main">Ir al contenido</a><aside class="sidebar"><div class="sidebar-head">${brand}<button type="button" class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="main-nav">☰ Menú</button></div><div class="nav-heading">Espacio académico</div><nav id="main-nav" aria-label="Navegación principal">${visibleNav().map(([id,icon,label])=>`<button class="nav ${id===active?'active':''}" ${id===active?'aria-current="page"':''} data-page="${id}"><span aria-hidden="true">${glyph(id)}</span>${label}</button>`).join('')}</nav><footer><small>Fundación IETDH Medical Duarte</small></footer></aside><div><header class="top"><strong class="portal-name">${teacherView()?'Portal Docentes':adminView()?'Portal Administración':'Portal Estudiantes'}</strong><button class="btn secondary" id="refresh-state" title="Actualizar información">↻ Actualizar</button><div class="profile"><span class="avatar" aria-hidden="true">${e(user.name.split(/\s+/).slice(0,2).map(n=>n[0]).join(''))}</span><div><strong>${e(user.name)}</strong><small>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</small></div></div><button class="btn secondary" id="logout">Cerrar sesión</button></header><main id="main" tabindex="-1">${(content[page]||dashboard)()}</main></div></div>`;
+  const active=page==='clase'?'cursos':page==='evaluacion'?'actividad':page;
+  $('#app').innerHTML=`<div class="shell ${teacherView()?'teacher-shell':adminView()?'admin-shell':'student-shell'}"><a class="skip-link" href="#main">Ir al contenido</a><aside class="sidebar"><div class="sidebar-head">${brand}<button type="button" class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="main-nav">☰ Menú</button></div><div class="nav-heading">Espacio académico</div><nav id="main-nav" aria-label="Navegación principal">${visibleNav().map(([id,icon,label])=>`<button class="nav ${id===active?'active':''}" ${id===active?'aria-current="page"':''} data-page="${id}" ${id==='cursos'&&courseId?`data-id="${e(courseId)}"`:''}><span aria-hidden="true">${glyph(id)}</span>${label}</button>`).join('')}</nav><footer><small>Fundación IETDH Medical Duarte</small></footer></aside><div><header class="top"><strong class="portal-name">${teacherView()?'Portal Docentes':adminView()?'Portal Administración':'Portal Estudiantes'}</strong><button class="btn secondary" id="refresh-state" title="Actualizar información">↻ Actualizar</button><div class="profile"><span class="avatar" aria-hidden="true">${e(user.name.split(/\s+/).slice(0,2).map(n=>n[0]).join(''))}</span><div><strong>${e(user.name)}</strong><small>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</small></div></div><button class="btn secondary" id="logout">Cerrar sesión</button></header><main id="main" tabindex="-1">${courseId&&!adminView()?`<div class="course-context"><div>${btn('← Todos los cursos','cursos','',true)}<strong>${moduleName(courseId)}</strong><span class="pill blue">${e(phaseNames[modules[0]?.phase]||'En desarrollo')}</span></div></div>`:''}${(content[page]||dashboard)()}</main></div></div>`;
   if($('#attendance-lesson'))$('#attendance-lesson').value=lessonChoice;
   if($('#reasons'))updateReasons();
   if($('#topic-options'))updateTopics();
@@ -263,7 +263,7 @@ function teacherCourses(){
 function teacherLesson(){
   const l=lessons.find(x=>x.id===detail);
   if(!l)return teacherCourses();
-  const rows=students.map(s=>{
+  const rows=rosterFor(l.module).map(s=>{
     const record=attendanceRow(l,s.id);
     const points=data.feedback.filter(r=>r.lesson===l.id&&r.student===s.id);
     return [e(s.name),e(s.id),`<span class="pill ${statusColor[record.status]||''}">${record.status}</span>`,record.time,
@@ -344,7 +344,7 @@ function adminContent(){
   const moduleForm=form('module-save',hidden('module',m?.id||'')+(!m?select('classroom',(data.classrooms||[]).map(r=>[r.id,r.name]),'Salón inicial'):'')+filled('name','Nombre del módulo',m?.name,'text','maxlength="100"')+filled('desc','Descripción',m?.desc,'text','maxlength="500"')+submit(m?'Guardar módulo':'Crear módulo'));
   if(m)return `<div>${btn('Todos los módulos','contenido','',true)}</div>`+title(e(m.name),'Administra las sesiones y el contenido del módulo.')+
     panel('Información del módulo',moduleForm)+panel('Fechas de asignación',form('offering-dates',hidden('module',m.id)+filled('startDay','Inicio',m.startDay,'date')+filled('endDay','Fin',m.endDay,'date')+submit('Guardar fechas')))+panel('Ponderaciones',form('module-weights',hidden('module',m.id)+`<div class="grid">${input('activities','Actividades y quices (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.activities??20}"`)}${input('exams','Exámenes (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.exams??40}"`)}${input('projects','Proyectos (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.projects??40}"`)}</div>`+submit('Guardar ponderaciones')))+teacherAssignment(m)+panel('Sesiones',`<div>${btn('Agregar sesión','contenido',m.id+'/nueva')}</div>`+lessons.filter(l=>l.module===m.id).map(l=>`<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${date(l.day)} · ${l.start}–${l.end}</p></div>${btn('Editar sesión','contenido',m.id+'/'+l.id,true)}</div>`).join(''))+
-    panel('Eliminar módulo',form('module-delete',hidden('module',m.id)+'<div><button class="btn danger">Eliminar módulo</button></div>'));
+    panel('Estado de la asignación',form(m.inactive?'offering-reactivate':'module-delete',hidden('module',m.id)+submit(m.inactive?'Reactivar asignación':'Desactivar asignación')));
   return title('Contenido del curso','Publica los módulos, sesiones, temas y bancos de preguntas de Enfermería.')+
     panel('Módulos publicados',modules.map(m=>`<div class="row listrow"><strong>${e(m.name)} · ${e(data.classrooms?.find(r=>r.id===m.classroomId)?.name||'')}</strong>${btn('Administrar módulo','contenido',m.id,true)}</div>`).join('')||empty('Aún no hay módulos.'))+
     btn('Gestionar asignaciones','asignaciones','',true);
@@ -369,10 +369,24 @@ function teacherAssignment(m){
   return panel('Profesor responsable del curso y salón',form('module-teachers',hidden('module',m.id)+teachers.map(t=>`<label class="option"><input type="radio" name="teachers" value="${e(t.id)}" ${m.teacherIds?.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')+(!teachers.length?empty('Registra un docente primero.'):'')+submit('Guardar asignación')));
 }
 function receive(result){
+  if(user?.id!==result.user?.id)courseId='';
   user=result.user;
   if(typeof result.googleEnabled==='boolean')googleEnabled=result.googleEnabled;
-  data=result.data;
+  fullData=result.data;
   requests=result.requests||[];
+  scopeCourse();
+}
+function scopeCourse(){
+  data=fullData;
+  if(!adminView()&&courseId){
+    const m=data?.modules.find(x=>x.id===courseId);
+    if(!m)courseId='';
+    else{
+      const assignments=data.assignments.filter(x=>x.module===courseId),quices=data.quizzes.filter(x=>x.module===courseId),ls=new Set(m.lessons.map(l=>l.id)),ev=new Set([...assignments,...quices].map(x=>x.id));
+      const filter=(map,ids)=>Object.fromEntries(Object.entries(map||{}).filter(([k])=>ids.has(k.split('/')[0])));
+      data={...data,modules:[m],assignments,quizzes:quices,templates:data.templates.filter(x=>x.module===courseId),attendance:data.attendance.filter(x=>ls.has(x.lesson)),feedback:data.feedback.filter(x=>ls.has(x.lesson)),scores:filter(data.scores,ev),submissions:filter(data.submissions,ev),bases:filter(data.bases,new Set([courseId])),bonuses:filter(data.bonuses,new Set([courseId])),students:data.students.filter(s=>!data.rosters||data.rosters[courseId]?.includes(s.id))};
+    }
+  }
   modules=data?.modules||[];
   students=data?.students||[];
   lessons=modules.flatMap(m=>m.lessons.map(l=>({...l,module:m.id}))).sort((a,b)=>(a.day+a.start).localeCompare(b.day+b.start));
@@ -389,6 +403,19 @@ async function api(path,values){
 }
 function go(target,id){
   if(target==='gestion')managementOpen=!managementOpen;
+  if(!adminView()){
+    if(target==='inicio'||target==='perfil'||target==='cursos'&&!id){courseId='';}
+    else if(target==='cursos'&&fullData?.modules.some(m=>m.id===id))courseId=id;
+    else if(id&&coursePages.includes(target)){
+      const m=fullData?.modules.find(m=>m.lessons.some(l=>l.id===id));
+      const ev=[...(fullData?.assignments||[]),...(fullData?.quizzes||[])].find(x=>x.id===id);
+      if(m||ev)courseId=m?.id||ev.module;
+    }
+    if(courseId&&target==='cursos'&&id)id=courseId;
+    if(courseId&&target==='cursos'&&!id)id=courseId;
+    if(!courseId&&['actividad','evaluacion','examen','proyecto','notas','asistencia','caritas','skills','grupo'].includes(target)){target='cursos';id='';}
+    scopeCourse();
+  }
   page=target;detail=id||'';editing=false;
   if(target==='asistencia'&&id)lessonChoice=id;
   render();window.scrollTo(0,0);
@@ -455,7 +482,8 @@ document.addEventListener('submit',async event=>{
   if(!action)return;
   event.preventDefault();
   if(action==='evaluation-unpublish'&&!window.confirm('¿Despublicar? Se conservarán las respuestas y notas existentes.'))return;
-  if(action.endsWith('-delete')&&!window.confirm('¿Eliminar este contenido del curso?'))return;
+  if(action==='module-delete'&&!window.confirm('¿Desactivar esta asignación? Se conservará el historial.'))return;
+  if(action!=='module-delete'&&action.endsWith('-delete')&&!window.confirm('¿Eliminar este contenido del curso?'))return;
   const fields=new FormData(f,event.submitter);
   const values={...Object.fromEntries(fields),action};
   if(action==='attendance')values.lesson=lessonChoice;
