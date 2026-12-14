@@ -102,20 +102,44 @@ function topics(raw){
 }
 const canTeach=(m,id)=>Array.isArray(m.teacherIds)&&m.teacherIds.includes(id);
 function manage(d,a,v,students){
+  if(a==='course-save'){
+    d.courses??=[];
+    const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
+    if(v.id){const c=d.courses.find(x=>x.id===v.id);if(!c)fail('Curso inexistente.',404);Object.assign(c,fields);}
+    else d.courses.push({id:randomUUID(),...fields});
+    return 'Curso guardado.';
+  }
+  if(a==='catalog-status'){
+    const items=v.kind==='course'?d.courses:v.kind==='classroom'?d.classrooms:null;
+    const item=items?.find(x=>x.id===v.id);
+    if(!item)fail('Registro inexistente.',404);
+    if(!['active','inactive'].includes(v.status))fail('Estado inválido.');
+    item.inactive=v.status==='inactive';
+    return 'Estado actualizado. Se conserva el historial.';
+  }
   if(a==='classroom-save'){
     d.classrooms??=[];d.courses??=[];
-    d.classrooms.push({id:randomUUID(),name:needed(v.name,100),students:[]});return 'Salón creado.';
+    const name=needed(v.name,100);
+    if(v.id){const r=d.classrooms.find(x=>x.id===v.id);if(!r)fail('Salón inexistente.',404);r.name=name;}
+    else d.classrooms.push({id:randomUUID(),name,students:[]});return 'Salón guardado.';
   }
   if(a==='classroom-enroll'){
     const r=d.classrooms?.find(x=>x.id===v.classroom);
-    if(!r||!students.some(s=>s.id===v.student))fail('Salón o estudiante inválido.');
+    if(!r||r.inactive||!students.some(s=>s.id===v.student))fail('Salón o estudiante inválido.');
     if(!r.students.includes(v.student))r.students.push(v.student);return 'Estudiante matriculado.';
   }
   if(a==='course-offering'){
-    const c=d.courses?.find(x=>x.id===v.course),r=d.classrooms?.find(x=>x.id===v.classroom);
-    if(!c||!r)fail('Selecciona curso y salón.');
-    if(d.modules.some(m=>m.courseId===c.id&&m.classroomId===r.id))fail('El curso ya está asociado al salón.',409);
-    d.modules.push({id:randomUUID(),courseId:c.id,classroomId:r.id,name:c.name,desc:c.desc,icon:'✚',lessons:[],teacherIds:[]});return 'Curso asociado al salón.';
+    const cs=[...new Set(Array.isArray(v.courses)?v.courses:[v.course])],rs=[...new Set(Array.isArray(v.classrooms)?v.classrooms:[v.classroom])];
+    if(!cs.length||!rs.length||cs.length*rs.length>200)fail('Selecciona cursos y salones (máximo 200 asociaciones).');
+    const courses=cs.map(id=>d.courses?.find(x=>x.id===id&&!x.inactive)),rooms=rs.map(id=>d.classrooms?.find(x=>x.id===id&&!x.inactive));
+    if(courses.some(x=>!x)||rooms.some(x=>!x))fail('Selecciona cursos y salones activos.');
+    if(!day(v.startDay)||!day(v.endDay)||v.startDay>v.endDay)fail('Selecciona fechas de inicio y fin válidas.');
+    let count=0;
+    for(const c of courses)for(const r of rooms){
+      if(d.modules.some(m=>m.courseId===c.id&&m.classroomId===r.id))continue;
+      d.modules.push({id:randomUUID(),courseId:c.id,classroomId:r.id,name:c.name,desc:c.desc,icon:'✚',lessons:[],teacherIds:[],startDay:v.startDay,endDay:v.endDay});count++;
+    }
+    return count+' asociaciones creadas. Las existentes se conservaron.';
   }
   const m=d.modules.find(x=>x.id===v.module);
   if(a==='template-save'){
@@ -127,6 +151,10 @@ function manage(d,a,v,students){
   if(a==='template-delete'){
     d.templates??=[];if(!d.templates.some(x=>x.id===v.id))fail('Evaluación no encontrada.',404);
     remove(d.templates,v.id);return 'Evaluación retirada del banco.';
+  }
+  if(a==='offering-dates'){
+    if(!m||!day(v.startDay)||!day(v.endDay)||v.startDay>v.endDay)fail('Selecciona fechas válidas.');
+    m.startDay=v.startDay;m.endDay=v.endDay;return 'Fechas actualizadas.';
   }
   if(a==='module-weights'){
     if(!m)fail('Módulo inexistente.',404);
@@ -161,7 +189,7 @@ function manage(d,a,v,students){
   return 'Contenido actualizado.';
 }
 const permissions={
-  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights','classroom-save','classroom-enroll','course-offering']),
+  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights','classroom-save','classroom-enroll','course-offering','course-save','catalog-status','offering-dates']),
   teacher:new Set(['attendance','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close',...managementActions]),
   student:new Set(['read','deliver','quiz-answer','quiz-start'])
 };
