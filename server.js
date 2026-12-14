@@ -6,7 +6,7 @@ import {openDatabase} from './database.js';
 import {readFileSync} from 'node:fs';
 import {createGoogle,opaque} from './google.js';
 import {modules as starter} from './course.js';
-import {apply,emptyState,fail,text,view} from './academic.js';
+import {apply,emptyState,fail,text,view,migrateClassrooms} from './academic.js';
 
 const scrypt=promisify(derive);
 const digest=token=>createHash('sha256').update(token).digest('hex');
@@ -68,6 +68,16 @@ await run('INSERT OR IGNORE INTO academic VALUES (1,?)',JSON.stringify(emptyStat
 const dummyHash=localAuth?await passwordHash(randomUUID()):null;
 const load=async()=>JSON.parse((await get('SELECT payload FROM academic WHERE id=1')).payload);
 const roster=()=>all("SELECT id,name,COALESCE(enrolled,reviewed,created) AS created FROM accounts WHERE role='student' AND status='approved' ORDER BY name,id");
+// Back up the original JSON inside the existing database before any migration.
+await db.exec('CREATE TABLE IF NOT EXISTS academic_migration_backup (version TEXT PRIMARY KEY, payload TEXT NOT NULL, created TEXT NOT NULL)');
+await db.transact(async()=>{
+  const state=await load();
+  if(!state.classrooms){
+    await run('INSERT OR IGNORE INTO academic_migration_backup VALUES (?,?,?)','before-v6',JSON.stringify(state),stamp());
+    migrateClassrooms(state,await roster());
+    await run('UPDATE academic SET payload=? WHERE id=1',JSON.stringify(state));
+  }
+});
 const requests=()=>all("SELECT id,name,email,requested_role,status,role,created,reviewed FROM accounts WHERE role!='admin' ORDER BY created DESC");
 const account=a=>({id:a.id,name:a.name,email:a.email,role:a.role});
 async function snapshot(a,d){
