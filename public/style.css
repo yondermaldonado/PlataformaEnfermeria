@@ -56,3 +56,10 @@ body{line-height:1.5}h1{font-size:clamp(1.65rem,3vw,2.25rem);line-height:1.2}h2{
 @media(max-width:760px){.course-hero{padding:20px;flex-direction:column}.course-grid,.evaluation-grid{gap:12px}.course-tile,.evaluation-card{padding:18px}}
 
 .detail-tabs{display:flex;flex-wrap:wrap;gap:10px;padding-bottom:16px;border-bottom:1px solid var(--line)}.detail-tabs .btn{font-size:.9rem}.detail-tabs .secondary{background:#fff;border:1px solid var(--line)}
+
+/* V6.3 — evaluación y navegación académica */
+.quiz-result{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px 20px;padding:12px 0 18px}.quiz-result .grade-total{font-size:clamp(1.8rem,4vw,2.6rem)}
+.quiz-strip{display:flex;flex-wrap:wrap;gap:5px;margin:12px 0}.quiz-strip span{min-width:28px;height:28px;padding:4px;display:grid;place-items:center;border-radius:5px;font-size:.8rem;font-weight:700;color:#fff}.quiz-strip .correct{background:#08794e}.quiz-strip .incorrect{background:#b32938}
+.answer-card{background:#f8fbff;border:1px solid var(--line);padding:18px;margin:12px 0;border-radius:12px}.answer-card p{margin-top:10px}
+.shell .panel details>summary{cursor:pointer;color:var(--blue);font-weight:650;padding:8px 0}.shell .panel details[open]>summary{margin-bottom:14px}.evaluation-card strong{overflow-wrap:anywhere}.detail-tabs{position:relative}.course-grid .course-tile .btn{width:100%;text-align:center}
+@media(max-width:760px){.quiz-strip span{min-width:25px;height:25px}.answer-card{padding:14px}}
