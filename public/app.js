@@ -153,7 +153,7 @@ function quiz(){
     const score=data.scores[scoreKey(q.id,user.id)];
     return `<div>${btn('Volver a actividades','actividad','',true)}</div>`+title(e(q.title),moduleName(q.module))+
       publicationControls(q,true)+(teacherView()?panel('Reapertura individual',form('quiz-reopen',hidden('id',q.id)+select('student',rosterFor(q.module).map(s=>[s.id,s.name]),'Estudiante')+input('deadline','Nuevo plazo para iniciar','datetime-local')+submit('Habilitar quiz'))):'')+(teacherView()?panel('Resultados del grupo',table(['Estudiante','Nota sobre 100'],rosterFor(q.module).map(s=>[e(s.name),data.scores[scoreKey(q.id,s.id)]?.value??'Pendiente'])))
-      :score?panel('Resultado',`<span class="pill green">${score.value} / 100</span><p>${score.correct} de ${q.questions.length} respuestas correctas.</p>`)
+      :score?panel('Resultado',`<strong class="grade-total">${score.value} / 100</strong><p>${score.correct} de ${q.questions.length} respuestas correctas.</p>`)+(Array.isArray(score.answers)?panel('Mis respuestas',q.questions.map((item,i)=>`<article class="listrow"><strong>${i+1}. ${e(item.text)}</strong><p>Tu respuesta: ${e(item.options[score.answers[i]])}</p></article>`).join('')):'')
       :!q.started?panel('Disponibilidad',`<p>${q.startDeadline?'Tienes hasta '+e(q.startDeadline.replace('T',' '))+' (Colombia) para iniciar el quiz.':'Sin fecha límite registrada.'}</p>`+(quizAvailable(q)?form('quiz-start',hidden('id',q.id)+submit('Iniciar quiz')):empty('El quiz está cerrado.'))):q.unpublished&&!q.exceptions?.[user.id]?empty('Este quiz está despublicado.'):panel('Preguntas',form('quiz-answer',q.questions.map((item,i)=>`<fieldset><legend>${i+1}. ${e(item.text)}</legend><div class="stack">${item.options.map((option,j)=>`<label class="option"><input type="radio" name="answer-${i}" value="${j}" required>${e(option)}</label>`).join('')}</div></fieldset>`).join('')+submit('Enviar respuestas'))));
   }
   return title('Quices',teacherView()?'Elige las clases y los temas para publicar preguntas de selección única.':'Responde los quices publicados y consulta tus resultados.')+
@@ -161,6 +161,19 @@ function quiz(){
     panel(teacherView()?'Quices':'Quices disponibles e historial',data.quizzes.length?data.quizzes.map(q=>`<div class="row listrow"><div><strong>${e(q.title)}</strong> ${q.unpublished||teacherView()?publicationBadge(q):''}<p>${moduleName(q.module)} · ${(q.questionCount??q.questions.length)} preguntas${!teacherView()&&data.scores[scoreKey(q.id,user.id)]?' · Resuelto':''}</p></div>${!teacherView()&&q.startDeadline?`<small>Tienes hasta ${e(q.startDeadline.replace('T',' '))} (Colombia) para iniciar el quiz.</small>`:''}${teacherView()||q.started||quizAvailable(q)||data.scores[scoreKey(q.id,user.id)]?btn('Abrir quiz','evaluacion',q.id,true):'<span class="pill red">Cerrado</span>'}</div>`).join(''):empty('Todavía no hay quices publicados.'));
 }
 function grades(){
+  if(!teacherView()&&courseId&&modules[0]){
+    const m=modules[0],k=scoreKey(m.id,user.id),bonus=data.bonuses[k]?.points||0,weights=m.weights||{activities:20,exams:40,projects:40};
+    const all=[...data.assignments,...data.quizzes.map(q=>({...q,type:'Quiz'}))];
+    const sections=[['Actividades y quices',weights.activities,['Actividad','Quiz']],['Exámenes',weights.exams,['Examen']],['Proyectos',weights.projects,['Proyecto']]];
+    const round=n=>Math.round(n*100)/100;
+    let accumulated=0;
+    const blocks=sections.map(([name,weight,types])=>{
+      const items=all.filter(a=>types.includes(a.type)),share=items.length?weight/items.length:0;
+      const total=items.reduce((n,a)=>n+(data.scores[scoreKey(a.id,user.id)]?.value??0)*share/100,0);accumulated+=total;
+      return panel(name+' · '+weight+'%',`<p class="grade-total">Acumulado: ${round(total)} / ${weight}</p>`+(items.length?table(['Evaluación','Peso','Nota','Aporte'],items.map(a=>{const n=data.scores[scoreKey(a.id,user.id)]?.value;return [e(a.title),round(share)+'%',n??'Pendiente',n==null?'—':round(n*share/100)];})):empty('No hay evaluaciones publicadas.')));
+    });
+    return title('Notas del curso','Consulta el aporte de cada categoría y tu nota definitiva.')+panel('Resumen',`<div class="grade-total">Nota acumulada: ${round(Math.min(100,accumulated+bonus))} / 100</div><p>Nota definitiva: ${grade(data.bases[k],bonus)??'Pendiente'} · Puntos adicionales: ${bonus} / 10</p>`)+blocks.join('')+panel('Puntos adicionales',(data.bonuses[k]?.entries||[]).map(b=>`<p>+${b.points} · ${e(b.reason)}</p>`).join('')||empty('Sin registros adicionales.'));
+  }
   const ids=teacherView()?students:[user];
   const evaluations=[...data.assignments,...data.quizzes.map(q=>({...q,type:'Quiz'}))];
   const rows=ids.flatMap(s=>modules.map(m=>{
