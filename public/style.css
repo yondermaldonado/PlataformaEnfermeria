@@ -29,3 +29,16 @@ body{line-height:1.5}h1{font-size:clamp(1.65rem,3vw,2.25rem);line-height:1.2}h2{
 @media(max-width:760px){.summary-grid{gap:10px}.summary-tile{padding:14px;gap:8px}.mobile-agenda{display:grid;gap:10px;margin-top:14px}.agenda .calendar-scroll{display:none}.shell .sidebar.menu-open nav{gap:4px}.shell .nav .ui-icon{width:18px;height:18px}.grade-item .row{flex-wrap:wrap}}
 @media(max-width:360px){.summary-grid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.summary-tile:hover{transform:none}}
+
+/* V6.1: navegación contextual, formularios y calificaciones */
+.course-context{border-bottom:1px solid var(--line);padding:0 0 18px}
+.course-context>div{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.course-context strong{font-size:1.05rem;color:var(--navy)}
+.course-shortcuts{display:flex;flex-wrap:wrap;gap:12px}
+.grade-total{font-size:1.5rem;color:var(--navy);font-weight:750;line-height:1.3}
+.shell main>.panel{margin-bottom:4px}
+.shell .panel fieldset{padding:16px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.shell .panel fieldset legend{font-weight:650;color:var(--navy)}
+.shell .table td form{display:inline-flex;margin:4px 0 4px 8px}
+.shell .table td .btn{white-space:normal}
+@media(max-width:760px){.course-context>div{gap:8px}.course-shortcuts .btn{flex:1 1 140px}.shell .table td form{margin-left:0}}
