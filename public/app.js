@@ -9,6 +9,8 @@ const e=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;',
 const date=d=>new Intl.DateTimeFormat('es-CO',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(d+'T12:00:00Z'));
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const moduleName=id=>e(modules.find(m=>m.id===id)?.name);
+const rosterFor=id=>students.filter(s=>!data.rosters||data.rosters[id]?.includes(s.id));
+const quizAvailable=q=>q.canStart===true;
 const person=id=>students.find(s=>s.id===id)?.name??'';
 const btn=(label,target,id='',secondary=false)=>`<button class="btn ${secondary?'secondary':''}" data-page="${target}" data-id="${e(id)}">${label}</button>`;
 const panel=(title,content)=>`<section class="panel"><h2>${title}</h2>${content}</section>`;
@@ -104,7 +106,7 @@ function attendance(){
     panel('Seleccionar clase',`<div class="stack">${session()}<p>Horario de ${l.start} a ${l.end} · Los primeros 15 minutos se consideran a tiempo.</p>${legend}</div>`.replace('name="lesson"','id="attendance-lesson" name="lesson"'))+
     panel('Registrar llegada',data.closed?.includes(l.id)?empty('Asistencia cerrada.'):form('attendance',`<div class="grid">${input('code','Código del estudiante','text','placeholder="ENF-…" maxlength="40"')}<p>Se registra automáticamente la hora oficial de Colombia. No se puede editar.</p></div>`+submit('Guardar asistencia')))+
     (ended(l)&&!data.closed?.includes(l.id)?panel('Finalizar sesión',form('attendance-close',hidden('lesson',l.id)+submit('Cerrar asistencia y guardar inasistencias'))):'')+
-    panel('Registro del grupo',table(['Estudiante','Código','Hora','Estado'],students.map(s=>{const r=attendanceRow(l,s.id);return [e(s.name),s.id,r.time,badge(r.status)];})));
+    panel('Registro del grupo',table(['Estudiante','Código','Hora','Estado'],rosterFor(l.module).map(s=>{const r=attendanceRow(l,s.id);return [e(s.name),s.id,r.time,badge(r.status)];})));
 }
 
 
@@ -130,7 +132,7 @@ function evalView(type){
   if(a){
     return `<div>${btn('Volver al listado',route,'',true)}</div>`+title(e(a.title),moduleName(a.module))+
       publicationControls(a)+panel('Instrucciones',`<div class="row"><span class="pill blue">${e(a.difficulty||a.type)}</span>${a.deadline?`<small>Entrega hasta: ${e(a.deadline.replace('T',' '))} (Colombia)</small>`:''}</div><p class="preserve">${e(a.description)}</p>`)+
-      (teacherView()?panel('Entregas y calificación',students.map(s=>{
+      (teacherView()?panel('Entregas y calificación',rosterFor(a.module).map(s=>{
         const k=scoreKey(a.id,s.id),delivery=data.submissions[k],score=data.scores[k];
         return `<section class="listrow stack"><h3>${e(s.name)}</h3>${delivery?`<p>${e(delivery.text)}</p><small>Entregado el ${e(delivery.date)}</small>`:empty('Sin entrega registrada.')}${form('score',`<input type="hidden" name="student" value="${s.id}">${input('score','Nota sobre 100','number',`min="0" max="100" step="0.01" value="${score?.value??''}"`)}${area('comment','Comentario del docente',false)}${score?.comment?`<p>Comentario actual: ${e(score.comment)}</p>`:''}${submit('Guardar nota')}`)}</section>`;
       }).join('')):(()=>{
@@ -149,13 +151,13 @@ function quiz(){
   if(q){
     const score=data.scores[scoreKey(q.id,user.id)];
     return `<div>${btn('Volver a actividades','actividad','',true)}</div>`+title(e(q.title),moduleName(q.module))+
-      publicationControls(q,true)+(teacherView()?panel('Resultados del grupo',table(['Estudiante','Nota sobre 100'],students.map(s=>[e(s.name),data.scores[scoreKey(q.id,s.id)]?.value??'Pendiente'])))
+      publicationControls(q,true)+(teacherView()?panel('Reapertura individual',form('quiz-reopen',hidden('id',q.id)+select('student',rosterFor(q.module).map(s=>[s.id,s.name]),'Estudiante')+input('deadline','Nuevo plazo para iniciar','datetime-local')+submit('Habilitar quiz'))):'')+(teacherView()?panel('Resultados del grupo',table(['Estudiante','Nota sobre 100'],rosterFor(q.module).map(s=>[e(s.name),data.scores[scoreKey(q.id,s.id)]?.value??'Pendiente'])))
       :score?panel('Resultado',`<span class="pill green">${score.value} / 100</span><p>${score.correct} de ${q.questions.length} respuestas correctas.</p>`)
-      :q.unpublished?empty('Este quiz está despublicado.'):panel('Preguntas',form('quiz-answer',q.questions.map((item,i)=>`<fieldset><legend>${i+1}. ${e(item.text)}</legend><div class="stack">${item.options.map((option,j)=>`<label class="option"><input type="radio" name="answer-${i}" value="${j}" required>${e(option)}</label>`).join('')}</div></fieldset>`).join('')+submit('Enviar respuestas'))));
+      :!q.started?panel('Disponibilidad',`<p>${q.startDeadline?'Tienes hasta '+e(q.startDeadline.replace('T',' '))+' (Colombia) para iniciar el quiz.':'Sin fecha límite registrada.'}</p>`+(quizAvailable(q)?form('quiz-start',hidden('id',q.id)+submit('Iniciar quiz')):empty('El quiz está cerrado.'))):q.unpublished&&!q.exceptions?.[user.id]?empty('Este quiz está despublicado.'):panel('Preguntas',form('quiz-answer',q.questions.map((item,i)=>`<fieldset><legend>${i+1}. ${e(item.text)}</legend><div class="stack">${item.options.map((option,j)=>`<label class="option"><input type="radio" name="answer-${i}" value="${j}" required>${e(option)}</label>`).join('')}</div></fieldset>`).join('')+submit('Enviar respuestas'))));
   }
   return title('Quices',teacherView()?'Elige las clases y los temas para publicar preguntas de selección única.':'Responde los quices publicados y consulta tus resultados.')+
-    (teacherView()?panel('Crear quiz',form('quiz-create',input('title','Título','text','maxlength="100"')+mod()+`<div id="topic-options" class="stack"></div>${input('count','Cantidad de preguntas','number','min="1" step="1"')}<p id="question-limit"></p>${submit('Publicar quiz')}`)):'')+
-    panel(teacherView()?'Quices':'Quices disponibles e historial',data.quizzes.length?data.quizzes.map(q=>`<div class="row listrow"><div><strong>${e(q.title)}</strong> ${q.unpublished||teacherView()?publicationBadge(q):''}<p>${moduleName(q.module)} · ${q.questions.length} preguntas${!teacherView()&&data.scores[scoreKey(q.id,user.id)]?' · Resuelto':''}</p></div>${btn('Abrir quiz','evaluacion',q.id,true)}</div>`).join(''):empty('Todavía no hay quices publicados.'));
+    (teacherView()?panel('Crear quiz',form('quiz-create',input('title','Título','text','maxlength="100"')+mod()+`<div id="topic-options" class="stack"></div>${input('deadline','Fecha y hora límite para iniciar (Colombia)','datetime-local')+input('count','Cantidad de preguntas','number','min="1" step="1"')}<p id="question-limit"></p>${submit('Publicar quiz')}`)):'')+
+    panel(teacherView()?'Quices':'Quices disponibles e historial',data.quizzes.length?data.quizzes.map(q=>`<div class="row listrow"><div><strong>${e(q.title)}</strong> ${q.unpublished||teacherView()?publicationBadge(q):''}<p>${moduleName(q.module)} · ${(q.questionCount??q.questions.length)} preguntas${!teacherView()&&data.scores[scoreKey(q.id,user.id)]?' · Resuelto':''}</p></div>${!teacherView()&&q.startDeadline?`<small>Tienes hasta ${e(q.startDeadline.replace('T',' '))} (Colombia) para iniciar el quiz.</small>`:''}${teacherView()||q.started||quizAvailable(q)||data.scores[scoreKey(q.id,user.id)]?btn('Abrir quiz','evaluacion',q.id,true):'<span class="pill red">Cerrado</span>'}</div>`).join(''):empty('Todavía no hay quices publicados.'));
 }
 function grades(){
   const ids=teacherView()?students:[user];
@@ -316,13 +318,13 @@ function adminContent(){
       <div id="topics-editor" class="stack">${(l?.topics||[undefined]).map(topicRow).join('')}</div><div><button type="button" class="btn secondary" data-editor="topic-add">Agregar tema</button></div>`+submit('Guardar sesión')))+
       (l?panel('Eliminar sesión',form('lesson-delete',hidden('lesson',l.id)+hidden('module',m.id)+'<div><button class="btn danger">Eliminar sesión</button></div>')):'');
   }
-  const moduleForm=form('module-save',hidden('module',m?.id||'')+filled('name','Nombre del módulo',m?.name,'text','maxlength="100"')+filled('desc','Descripción',m?.desc,'text','maxlength="500"')+submit(m?'Guardar módulo':'Crear módulo'));
+  const moduleForm=form('module-save',hidden('module',m?.id||'')+(!m?select('classroom',(data.classrooms||[]).map(r=>[r.id,r.name]),'Salón inicial'):'')+filled('name','Nombre del módulo',m?.name,'text','maxlength="100"')+filled('desc','Descripción',m?.desc,'text','maxlength="500"')+submit(m?'Guardar módulo':'Crear módulo'));
   if(m)return `<div>${btn('Todos los módulos','contenido','',true)}</div>`+title(e(m.name),'Administra las sesiones y el contenido del módulo.')+
     panel('Información del módulo',moduleForm)+panel('Ponderaciones',form('module-weights',hidden('module',m.id)+`<div class="grid">${input('activities','Actividades y quices (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.activities??20}"`)}${input('exams','Exámenes (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.exams??40}"`)}${input('projects','Proyectos (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.projects??40}"`)}</div>`+submit('Guardar ponderaciones')))+teacherAssignment(m)+panel('Sesiones',`<div>${btn('Agregar sesión','contenido',m.id+'/nueva')}</div>`+lessons.filter(l=>l.module===m.id).map(l=>`<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${date(l.day)} · ${l.start}–${l.end}</p></div>${btn('Editar sesión','contenido',m.id+'/'+l.id,true)}</div>`).join(''))+
     panel('Eliminar módulo',form('module-delete',hidden('module',m.id)+'<div><button class="btn danger">Eliminar módulo</button></div>'));
   return title('Contenido del curso','Publica los módulos, sesiones, temas y bancos de preguntas de Enfermería.')+
-    panel('Módulos publicados',modules.map(m=>`<div class="row listrow"><strong>${e(m.name)}</strong>${btn('Administrar módulo','contenido',m.id,true)}</div>`).join('')||empty('Aún no hay módulos.'))+
-    panel('Nuevo módulo',moduleForm);
+    panel('Módulos publicados',modules.map(m=>`<div class="row listrow"><strong>${e(m.name)} · ${e(data.classrooms?.find(r=>r.id===m.classroomId)?.name||'')}</strong>${btn('Administrar módulo','contenido',m.id,true)}</div>`).join('')||empty('Aún no hay módulos.'))+
+    panel('Nuevo curso',moduleForm)+panel('Salones',form('classroom-save',input('name','Nombre del salón')+submit('Crear salón'))+form('classroom-enroll',select('classroom',(data.classrooms||[]).map(r=>[r.id,r.name]),'Salón')+student()+submit('Matricular estudiante'))+form('course-offering',select('course',(data.courses||[]).map(c=>[c.id,c.name]),'Curso')+select('classroom',(data.classrooms||[]).map(r=>[r.id,r.name]),'Salón')+submit('Asociar curso al salón'))+(data.classrooms||[]).map(r=>`<p>${e(r.name)} · ${r.students.length} estudiantes</p>`).join(''));
 }
 const difficulties=['Básica','Intermedia','Avanzada'];
 function adminAccounts(){
@@ -341,7 +343,7 @@ function launchBank(type){
 }
 function teacherAssignment(m){
   const teachers=requests.filter(r=>r.role==='teacher'&&r.status==='approved');
-  return panel('Docentes responsables',form('module-teachers',hidden('module',m.id)+teachers.map(t=>`<label class="option"><input type="checkbox" name="teachers" value="${e(t.id)}" ${!m.teacherIds||m.teacherIds.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')+(!teachers.length?empty('Registra un docente primero.'):'')+submit('Guardar asignación')));
+  return panel('Profesor responsable del curso y salón',form('module-teachers',hidden('module',m.id)+teachers.map(t=>`<label class="option"><input type="radio" name="teachers" value="${e(t.id)}" ${m.teacherIds?.includes(t.id)?'checked':''}>${e(t.name)}</label>`).join('')+(!teachers.length?empty('Registra un docente primero.'):'')+submit('Guardar asignación')));
 }
 function receive(result){
   user=result.user;
@@ -434,7 +436,7 @@ document.addEventListener('submit',async event=>{
   const values={...Object.fromEntries(fields),action};
   if(action==='attendance')values.lesson=lessonChoice;
   if(['score','read','deliver','quiz-answer'].includes(action))values.id=detail;
-  if(action==='quiz-create')values.topic=fields.getAll('topic');
+  if(action==='quiz-create'){values.topic=fields.getAll('topic');values.lesson=values.topic[0]?.split('/')[0];}
   if(action==='module-teachers')values.teachers=fields.getAll('teachers');
   if(action==='lesson-save')values.topics=JSON.stringify([...f.querySelectorAll('.topic-editor')].map(t=>({
     name:t.querySelector('[name=topic-name]').value,text:t.querySelector('[name=topic-text]').value,
