@@ -71,17 +71,17 @@ export function view(d,user,students,now=new Date()){
   }
   d={...d,bases:calculated};
   const modules=d.modules.map(m=>({...m,phase:offeringStatus(d,m,now),classroomName:d.classrooms?.find(r=>r.id===m.classroomId)?.name,teacherIds:user.role==='admin'?m.teacherIds:undefined,lessons:m.lessons.map(l=>({...l,topics:l.topics.map(t=>({...t,q:user.role==='admin'?t.q:t.q.map(()=>null)}))}))}));
-  if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students,classrooms:d.classrooms||[],courses:d.courses||[]};
+  if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students,classrooms:d.classrooms||[],courses:d.courses||[],subjects:d.subjects||[]};
   const quizzes=d.quizzes.map(q=>{
     const {exceptions,starts,...safe}=q;
     if(user.role==='teacher')return {...safe,questions:q.questions.map(({text,options})=>({text,options}))};
     const score=d.scores[recordKey(q.id,user.id)],started=Boolean(starts?.[user.id]);
     return {...safe,exceptions:exceptions?.[user.id]?{[user.id]:exceptions[user.id]}:undefined,startDeadline:exceptions?.[user.id]?.deadline??q.startDeadline,canStart:offeringStatus(d,d.modules.find(m=>m.id===q.module),now)==='active'&&quizStartAllowed(q,user.id,now),started,questions:score||started&&!q.unpublished||started&&exceptions?.[user.id]?q.questions.map(({text,options})=>({text,options})):[] ,questionCount:q.questions.length};
   });
-  if(user.role==='teacher'){const {classrooms,courses,...safe}=d;return {...safe,modules,quizzes,students:students.filter(s=>modules.some(m=>enrolled(d,m,s.id))),rosters:Object.fromEntries(modules.map(m=>[m.id,offeringStudents(d,m,students).map(s=>s.id)]))};}
+  if(user.role==='teacher'){const {classrooms,courses,subjects,...safe}=d;return {...safe,modules,quizzes,students:students.filter(s=>modules.some(m=>enrolled(d,m,s.id))),rosters:Object.fromEntries(modules.map(m=>[m.id,offeringStudents(d,m,students).map(s=>s.id)]))};}
   const own=items=>items.filter(x=>x.student===user.id);
   const ownMap=map=>Object.fromEntries(Object.entries(map).filter(([k])=>k.endsWith('/'+user.id)));
-  const {classrooms,courses,...safe}=d;
+  const {classrooms,courses,subjects,...safe}=d;
   return {...safe,modules,assignments:d.assignments.filter(x=>visibleEvaluation(d,x,user.id)),quizzes:quizzes.filter(x=>visibleEvaluation(d,x,user.id)),templates:[],students:[],attendance:own(d.attendance),feedback:own(d.feedback),
     scores:ownMap(d.scores),submissions:ownMap(d.submissions),bases:ownMap(d.bases),bonuses:ownMap(d.bonuses),
     read:Object.fromEntries(Object.entries(d.read).filter(([k])=>k.startsWith(user.id+'/')))};
@@ -111,15 +111,24 @@ export function offeringStatus(d,m,now=new Date()){
   return current<=grace.toISOString().slice(0,10)?'grace':'closed';
 }
 function manage(d,a,v,students){
+  if(a==='subject-save'){
+    d.subjects??=[];
+    const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
+    if(v.id){const subject=d.subjects.find(x=>x.id===v.id);if(!subject)fail('Materia inexistente.',404);Object.assign(subject,fields);}
+    else d.subjects.push({id:randomUUID(),...fields});
+    return 'Materia guardada.';
+  }
   if(a==='course-save'){
     d.courses??=[];
-    const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
+    const subject=v.subject?d.subjects?.find(x=>x.id===v.subject&&!x.inactive):null;
+    if(v.subject&&!subject)fail('Selecciona una materia activa.');
+    const fields={name:needed(v.name,100),desc:needed(v.desc,500),subjectId:subject?.id||null};
     if(v.id){const c=d.courses.find(x=>x.id===v.id);if(!c)fail('Curso inexistente.',404);Object.assign(c,fields);}
     else d.courses.push({id:randomUUID(),...fields});
     return 'Curso guardado.';
   }
   if(a==='catalog-status'){
-    const items=v.kind==='course'?d.courses:v.kind==='classroom'?d.classrooms:null;
+    const items=v.kind==='course'?d.courses:v.kind==='classroom'?d.classrooms:v.kind==='subject'?d.subjects:null;
     const item=items?.find(x=>x.id===v.id);
     if(!item)fail('Registro inexistente.',404);
     if(!['active','inactive'].includes(v.status))fail('Estado inválido.');
@@ -199,7 +208,7 @@ function manage(d,a,v,students){
   return 'Contenido actualizado.';
 }
 const permissions={
-  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights','classroom-save','classroom-enroll','course-offering','course-save','catalog-status','offering-dates','offering-reactivate']),
+  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights','classroom-save','classroom-enroll','course-offering','course-save','catalog-status','offering-dates','offering-reactivate','subject-save']),
   teacher:new Set(['attendance','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close',...managementActions]),
   student:new Set(['read','deliver','quiz-answer','quiz-start'])
 };
@@ -225,7 +234,7 @@ export function apply(d,user,students,a,v,now=new Date()){
   if(user.role==='student'){
     const target=a==='read'?all.find(x=>x.id===v.id):evaluation(d,v.id);
     if(!target||!enrolled(d,d.modules.find(x=>x.id===target.module),user.id))fail('No estás matriculado en este curso y salón.',403);
-    if(a!=='read'&&offeringStatus(d,d.modules.find(x=>x.id===target.module),now)!=='active')fail('El curso no admite nuevas entregas.',409);
+    if(offeringStatus(d,d.modules.find(x=>x.id===target.module),now)!=='active')fail('El curso no admite nuevas entregas.',409);
   }
   const student=students.find(s=>s.id===v.student);
   const k=recordKey(v.id,user.id),sk=recordKey(v.id,student?.id),mk=recordKey(m?.id,student?.id);
