@@ -48,7 +48,7 @@ const readCount=(s,m)=>m.lessons.filter(l=>data.read[`${s}/${l.id}`]).length;
 const statusColor={'A tiempo':'green','Llegada tarde':'orange','Inasistencia':'red','Justificada':'blue'};
 function attendanceRow(l,s){
   const record=data.attendance.find(r=>r.student===s&&r.lesson===l.id);
-  const status=record?record.status:'Pendiente';
+  const status=record?record.status:l.cancelled?'Cancelada':'Pendiente';
   return {status,time:record?.time||'—'};
 }
 function ended(l){
@@ -85,7 +85,7 @@ function upcomingWork(){
   return panel('Próximas entregas',upcoming.length?upcoming.slice(0,5).map(a=>`<div class="row listrow"><div><strong>${e(a.title)}</strong><p>${moduleName(a.module)} · ${e(a.deadline.replace('T',' '))} (Colombia)</p></div>${btn('Abrir',a.type==='Proyecto'?'proyecto':a.type==='Examen'?'examen':'actividad',a.id,true)}</div>`).join(''):empty('No tienes entregas próximas con fecha límite registrada.'));
 }
 function classRow(l){
-  return `<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${date(l.day)} · ${l.start} a ${l.end}</p></div>${btn('Ver clase','clase',l.id,true)}</div>`;
+  return `<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${date(l.day)} · ${l.start} a ${l.end}${l.cancelled?' · Cancelada':''}</p></div>${btn('Ver clase','clase',l.id,true)}</div>`;
 }
 function courses(){
   const m=modules.find(item=>item.id===detail);
@@ -106,6 +106,7 @@ function lessonView(){
   if(teacherView())return teacherLesson();
   const l=lessons.find(x=>x.id===detail);
   if(!l)return courses();
+  if(l.cancelled)return btn('Volver al curso','cursos',l.module,true)+title(e(l.name),'Sesión cancelada. El historial se conserva.');
   return `<div>${btn('Volver al módulo','cursos',l.module,true)}</div>`+title(e(l.name),`${moduleName(l.module)} · ${date(l.day)} · ${l.start} a ${l.end}`)+l.topics.map(t=>panel(e(t.name),`<p>${e(t.text)}</p>`)).join('')+
     (teacherView()?`<div>${btn('Tomar asistencia','asistencia',l.id)}</div>`:data.read[user.id+'/'+l.id]?'<div><span class="pill green">Clase revisada</span></div>':`<div>${form('read',submit('Marcar clase como revisada'))}</div>`);
 }
@@ -117,9 +118,9 @@ function attendance(){
   if(!l)return title('Asistencias','Todavía no hay sesiones programadas.');
   return title('Asistencias','Registra la llegada de cada estudiante con su código.')+
     panel('Seleccionar clase',`<div class="stack">${session()}<p>Horario de ${l.start} a ${l.end} · Los primeros 15 minutos se consideran a tiempo.</p>${legend}</div>`.replace('name="lesson"','id="attendance-lesson" name="lesson"'))+
-    panel('Registrar llegada',data.closed?.includes(l.id)?empty('Asistencia cerrada.'):form('attendance',`<div class="grid">${input('code','Código del estudiante','text','placeholder="ENF-…" maxlength="40"')}<p>Se registra automáticamente la hora oficial de Colombia. Las correcciones posteriores requieren justificación.</p></div>`+submit('Guardar asistencia')))+
-    (ended(l)&&!data.closed?.includes(l.id)?panel('Finalizar sesión',form('attendance-close',hidden('lesson',l.id)+submit('Cerrar asistencia y guardar inasistencias'))):'')+
-    panel('Registro del grupo',table(['Estudiante','Código','Hora','Estado'],rosterFor(l.module).map(s=>{const r=attendanceRow(l,s.id);return [e(s.name),e(s.id),e(r.time),badge(r.status)];})))+(ended(l)?panel('Corregir asistencia',`<details><summary>Registrar corrección justificada</summary>${form('attendance-correct',hidden('lesson',l.id)+select('student',rosterFor(l.module).map(s=>[s.id,s.name]),'Estudiante')+select('status',['A tiempo','Llegada tarde','Inasistencia','Justificada'].map(x=>[x,x]),'Nuevo estado')+area('reason','Motivo de la corrección')+submit('Guardar corrección'))}</details>`):'');
+    panel('Registrar llegada',l.cancelled?empty('Sesión cancelada.'):data.closed?.includes(l.id)?empty('Asistencia cerrada.'):form('attendance',`<div class="grid">${input('code','Código del estudiante','text','placeholder="ENF-…" maxlength="40"')}<p>Se registra automáticamente la hora oficial de Colombia. Las correcciones posteriores requieren justificación.</p></div>`+submit('Guardar asistencia')))+
+    (!l.cancelled&&ended(l)&&!data.closed?.includes(l.id)?panel('Finalizar sesión',form('attendance-close',hidden('lesson',l.id)+submit('Cerrar asistencia y guardar inasistencias'))):'')+
+    panel('Registro del grupo',table(['Estudiante','Código','Hora','Estado'],rosterFor(l.module).map(s=>{const r=attendanceRow(l,s.id);return [e(s.name),e(s.id),e(r.time),badge(r.status)];})))+(!l.cancelled&&ended(l)?panel('Corregir asistencia',`<details><summary>Registrar corrección justificada</summary>${form('attendance-correct',hidden('lesson',l.id)+select('student',rosterFor(l.module).map(s=>[s.id,s.name]),'Estudiante')+select('status',['A tiempo','Llegada tarde','Inasistencia','Justificada'].map(x=>[x,x]),'Nuevo estado')+area('reason','Motivo de la corrección')+submit('Guardar corrección'))}</details>`):'');
 }
 
 
@@ -134,9 +135,9 @@ const scoreKey=(id,s)=>`${id}/${s}`;
 const publicationBadge=a=>`<span class="pill ${a.unpublished?'orange':'green'}">${a.unpublished?'Despublicado':'Publicado'}</span>`;
 function publicationControls(a,isQuiz=false){
   if(!teacherView())return '';
-  const history=[data.scores,data.submissions].some(map=>Object.keys(map).some(k=>k.startsWith(a.id+'/')));
+  const history=a.hasStarted||[data.scores,data.submissions].some(map=>Object.keys(map).some(k=>k.startsWith(a.id+'/')));
   const id=hidden('id',a.id);
-  return panel('Gestionar publicación',`<div class="stack">${publicationBadge(a)}<p>${a.unpublished?'No admite nuevas respuestas. Los registros existentes se conservan.':'Disponible para los estudiantes.'}</p>${form(a.unpublished?'evaluation-republish':'evaluation-unpublish',id+submit(a.unpublished?'Volver a publicar':'Despublicar'))}${form('evaluation-deadline',id+input('deadline','Nuevo plazo (hora Colombia)','datetime-local')+submit('Actualizar plazo'))}${history?empty('Tiene historial académico: no se puede editar ni eliminar.'): `<details><summary>Editar ${isQuiz?'título del quiz':'evaluación'}</summary>${form('evaluation-edit',id+input('title','Título','text',`maxlength="100" value="${e(a.title)}"`)+(isQuiz?'':`<label>Descripción<textarea name="description" maxlength="4000" required>${e(a.description)}</textarea></label>`)+submit('Guardar cambios'))}</details>${form('evaluation-delete',id+'<div><button class="btn secondary">Eliminar evaluación</button></div>')}`}</div>`);
+  return panel('Gestionar publicación',`<details><summary>Opciones de publicación y edición</summary><div class="stack">${publicationBadge(a)}<p>${a.unpublished?'No admite nuevas respuestas. Los registros existentes se conservan.':'Disponible para los estudiantes.'}</p>${form(a.unpublished?'evaluation-republish':'evaluation-unpublish',id+submit(a.unpublished?'Volver a publicar':'Despublicar'))}${form('evaluation-deadline',id+input('deadline','Nuevo plazo (hora Colombia)','datetime-local')+submit('Actualizar plazo'))}${history?empty('Tiene historial académico: no se puede editar ni eliminar.'): `<details><summary>Editar ${isQuiz?'título del quiz':'evaluación'}</summary>${form('evaluation-edit',id+input('title','Título','text',`maxlength="100" value="${e(a.title)}"`)+(isQuiz?'':`<label>Descripción<textarea name="description" maxlength="4000" required>${e(a.description)}</textarea></label>`)+submit('Guardar cambios'))}</details>${form('evaluation-delete',id+'<div><button class="btn secondary">Eliminar evaluación</button></div>')}`}</div></details>`);
 }
 function evalView(type){
   const items=data.assignments.filter(a=>a.type===type);
@@ -147,7 +148,7 @@ function evalView(type){
       publicationControls(a)+panel('Instrucciones',`<div class="row"><span class="pill blue">${e(a.difficulty||a.type)}</span>${a.deadline?`<small>Entrega hasta: ${e(a.deadline.replace('T',' '))} (Colombia)</small>`:''}</div><p class="preserve">${e(a.description)}</p>`)+
       (teacherView()?panel('Entregas y calificación',rosterFor(a.module).map(s=>{
         const k=scoreKey(a.id,s.id),delivery=data.submissions[k],score=data.scores[k];
-        return `<section class="listrow stack"><h3>${e(s.name)}</h3>${delivery?`<p>${e(delivery.text)}</p><small>Entregado el ${e(delivery.date)}</small>`:empty('Sin entrega registrada.')}${form('score',`<input type="hidden" name="student" value="${s.id}">${input('score','Nota sobre 100','number',`min="0" max="100" step="0.01" value="${score?.value??''}"`)}${area('comment','Comentario del docente',false)}${score?.comment?`<p>Comentario actual: ${e(score.comment)}</p>`:''}${submit('Guardar nota')}`)}</section>`;
+        return `<details class="answer-card"><summary>${e(s.name)} · ${score?score.value+' / 100':delivery?'Entregada':'Pendiente'}</summary><section class="stack">${delivery?`<p>${e(delivery.text)}</p><small>Entregado el ${e(delivery.date)}</small>`:empty('Sin entrega registrada.')}${form('score',`<input type="hidden" name="student" value="${s.id}">${input('score','Nota sobre 100','number',`min="0" max="100" step="0.01" value="${score?.value??''}"`)}${area('comment','Comentario del docente',false)}${score?.comment?`<p>Comentario actual: ${e(score.comment)}</p>`:''}${submit('Guardar nota')}`)}</section></details>`;
       }).join('')):(()=>{
         const k=scoreKey(a.id,user.id),delivery=data.submissions[k],score=data.scores[k];
         return panel('Mi entrega',delivery?`<p>${e(delivery.text)}</p><small>Entregado el ${e(delivery.date)}</small>`:score?empty('Calificada por el docente.'):a.unpublished?empty('Esta evaluación está despublicada.'):!evaluationState(a)||a.deadline&&new Date(a.deadline+'-05:00')<new Date()?empty('La evaluación está cerrada para nuevas entregas.'):form('deliver',area('text','Escribe tu respuesta o pega el enlace a tu evidencia')+submit('Enviar entrega')))+(score?panel('Calificación',`<span class="pill green">${score.value} / 100</span>${score.comment?`<p>${e(score.comment)}</p>`:''}`):'');
@@ -163,7 +164,7 @@ function quiz(){
   if(q){
     const score=data.scores[scoreKey(q.id,user.id)];
     return `<div>${btn('← Volver a quices','evaluacion','',true)}</div>`+title(e(q.title),moduleName(q.module))+
-      publicationControls(q,true)+(teacherView()?panel('Reapertura individual',form('quiz-reopen',hidden('id',q.id)+select('student',rosterFor(q.module).filter(s=>!data.scores[scoreKey(q.id,s.id)]).map(s=>[s.id,s.name]),'Estudiante')+input('deadline','Nuevo plazo para iniciar','datetime-local')+submit('Habilitar quiz'))):'')+(teacherView()?panel('Resultados del grupo',table(['Estudiante','Nota sobre 100'],rosterFor(q.module).map(s=>[e(s.name),data.scores[scoreKey(q.id,s.id)]?.value??'Pendiente'])))
+      publicationControls(q,true)+(teacherView()?panel('Reapertura individual',`<details><summary>Habilitar para un estudiante</summary>${form('quiz-reopen',hidden('id',q.id)+select('student',rosterFor(q.module).filter(s=>!data.scores[scoreKey(q.id,s.id)]).map(s=>[s.id,s.name]),'Estudiante')+input('deadline','Nuevo plazo para iniciar','datetime-local')+submit('Habilitar quiz'))}</details>`):'')+(teacherView()?panel('Resultados del grupo',table(['Estudiante','Nota sobre 100'],rosterFor(q.module).map(s=>[e(s.name),data.scores[scoreKey(q.id,s.id)]?.value??'Pendiente'])))
       :score?panel('Resultado',`<div class="quiz-result"><strong class="grade-total">${score.value} / 100</strong><p>${score.correct} de ${q.questions.length} respuestas correctas.</p>${score.submittedAt?`<small>Resuelto: ${e(new Date(score.submittedAt).toLocaleString('es-CO',{timeZone:'America/Bogota'}))}</small>`:''}</div>${q.review?`<div class="quiz-strip" aria-label="Resultado por pregunta">${q.review.map((r,i)=>`<span class="${r.correct?'correct':'incorrect'}" title="Pregunta ${i+1}: ${r.correct?'Correcta':'Incorrecta'}">${i+1}</span>`).join('')}</div>`:''}`)+(Array.isArray(score.answers)?panel('Mis respuestas',q.questions.map((item,i)=>`<article class="answer-card"><div class="row"><strong>${i+1}. ${e(item.text)}</strong>${q.review?.[i]?`<span class="pill ${q.review[i].correct?'green':'red'}">${q.review[i].correct?'Correcta':'Incorrecta'}</span>`:''}</div><p>Tu respuesta: ${e(item.options[score.answers[i]])}</p></article>`).join('')):'')
       :!q.started?panel('Disponibilidad',`<p>${q.startDeadline?'Tienes hasta '+e(q.startDeadline.replace('T',' '))+' (Colombia) para iniciar el quiz.':'Sin fecha límite registrada.'}</p>`+(quizAvailable(q)?form('quiz-start',hidden('id',q.id)+submit('Iniciar quiz')):empty('El quiz está cerrado.'))):!q.canResume?empty('El quiz ya no admite respuestas.'):panel('Preguntas',form('quiz-answer',q.questions.map((item,i)=>`<fieldset><legend>${i+1}. ${e(item.text)}</legend><div class="stack">${item.options.map((option,j)=>`<label class="option"><input type="radio" name="answer-${i}" value="${j}" required>${e(option)}</label>`).join('')}</div></fieldset>`).join('')+submit('Enviar respuestas'))));
   }
@@ -287,6 +288,7 @@ function teacherCourses(){
 function teacherLesson(){
   const l=lessons.find(x=>x.id===detail);
   if(!l)return teacherCourses();
+  if(l.cancelled)return btn('Volver al curso','cursos',l.module,true)+title(e(l.name),'Sesión cancelada. El historial se conserva.');
   const rows=rosterFor(l.module).map(s=>{
     const record=attendanceRow(l,s.id);
     const points=data.feedback.filter(r=>r.lesson===l.id&&r.student===s.id);
@@ -378,7 +380,7 @@ function adminContent(){
       filled('name','Nombre de la sesión',l?.name,'text','maxlength="100"')+
       `<div class="grid">${filled('day','Fecha',l?.day||today(),'date')}${filled('start','Hora inicial',l?.start||'14:00','time')}${filled('end','Hora final',l?.end||'17:00','time')}</div>
       <div id="topics-editor" class="stack">${(l?.topics||[undefined]).map(topicRow).join('')}</div><div><button type="button" class="btn secondary" data-editor="topic-add">Agregar tema</button></div>`+submit('Guardar sesión')))+
-      (l?panel('Eliminar sesión',form('lesson-delete',hidden('lesson',l.id)+hidden('module',m.id)+'<div><button class="btn danger">Eliminar sesión</button></div>')):'');
+      (l?panel('Estado de la sesión',form('lesson-status',hidden('lesson',l.id)+hidden('module',m.id)+hidden('status',l.cancelled?'active':'cancelled')+area('reason','Motivo del cambio')+submit(l.cancelled?'Reactivar sesión':'Cancelar sesión'))):'');
   }
   if(m){
     const tab=lessonId||'@info',nav=[['@info','Información'],['@profesor','Profesor'],['@notas','Ponderaciones'],['@modulos','Módulos'],['@sesiones','Sesiones']];
