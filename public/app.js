@@ -38,7 +38,7 @@ let managementOpen=false,courseId='',fullData=null;
 const phaseNames={active:'En desarrollo',scheduled:'Programado',grace:'Ajuste de notas',closed:'Finalizado',inactive:'Desactivado'};
 const coursePages=['cursos','clase','calendario','asistencia','actividad','evaluacion','examen','proyecto','notas','caritas','skills','grupo'];
 const visibleNav=()=>adminView()
-  ?[['inicio','▤','Solicitudes'+(requests.some(r=>r.status==='pending')?' ('+requests.filter(r=>r.status==='pending').length+')':'')],['cuentas','◉','Estudiantes y docentes'],['gestion','▧','Gestión general'],...(managementOpen||['gestion','materias','catalogo','salones','asignaciones','contenido'].includes(page)?[['materias','▤','↳ Materias'],['catalogo','▤','↳ Cursos'],['salones','▤','↳ Salones'],['asignaciones','▤','↳ Asignaciones'],['contenido','▧','↳ Módulos y sesiones']]:[]),['banco','✎','Banco de evaluaciones'],['perfil','◯','Mi perfil']]
+  ?[['inicio','▤','Solicitudes'+(requests.some(r=>r.status==='pending')?' ('+requests.filter(r=>r.status==='pending').length+')':'')],['cuentas','◉','Estudiantes y docentes'],['gestion','▧','Gestión general'],...(managementOpen?[['materias','▤','↳ Materias'],['catalogo','▤','↳ Cursos'],['salones','▤','↳ Salones'],['asignaciones','▤','↳ Asignaciones'],['modulos','▧','↳ Módulos'],['contenido','▧','↳ Planificación']]:[]),['banco','✎','Banco de evaluaciones'],['perfil','◯','Mi perfil']]
   :courseId?[['inicio','⌂','Menú principal'],['cursos','▤','Resumen del curso'],...navigation.filter(([id])=>!['inicio','cursos','perfil'].includes(id)&&(id!=='skills'||!teacherView())),...(teacherView()?[['grupo','◉','Estudiantes']]:[])]:navigation.filter(([id])=>['inicio','cursos','calendario','perfil'].includes(id));
 const notification=message=>{const n=$('#notice');n.textContent=message;clearTimeout(notification.timer);notification.timer=setTimeout(()=>n.textContent='',4200);};
 
@@ -195,7 +195,7 @@ function skills(){
 }
 function render(){
   if(!user){$('#app').innerHTML=login();return;}
-  const content={inicio:adminView()?adminDashboard:dashboard,contenido:adminContent,gestion:managementHome,materias:subjectCatalog,catalogo:courseCatalog,salones:classroomCatalog,asignaciones:offeringCatalog,cuentas:adminAccounts,banco:adminBank,grupo:groupView,cursos:courses,clase:lessonView,calendario:()=>title('Calendario de clases','Horarios de clase en Colombia.')+weeklyCalendar(),asistencia:attendance,caritas:feedback,evaluacion:quiz,actividad:()=>evalView('Actividad'),examen:()=>evalView('Examen'),proyecto:()=>evalView('Proyecto'),notas:grades,skills,perfil:()=>title('Mi perfil','Datos de tu cuenta del curso.')+panel(e(user.name),`<p>${e(user.email)}</p><p>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</p>`)};
+  const content={inicio:adminView()?adminDashboard:dashboard,contenido:adminContent,gestion:managementHome,materias:subjectCatalog,modulos:moduleCatalogView,catalogo:courseCatalog,salones:classroomCatalog,asignaciones:offeringCatalog,cuentas:adminAccounts,banco:adminBank,grupo:groupView,cursos:courses,clase:lessonView,calendario:()=>title('Calendario de clases','Horarios de clase en Colombia.')+weeklyCalendar(),asistencia:attendance,caritas:feedback,evaluacion:quiz,actividad:()=>evalView('Actividad'),examen:()=>evalView('Examen'),proyecto:()=>evalView('Proyecto'),notas:grades,skills,perfil:()=>title('Mi perfil','Datos de tu cuenta del curso.')+panel(e(user.name),`<p>${e(user.email)}</p><p>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</p>`)};
   const active=page==='clase'?'cursos':page==='evaluacion'?'actividad':page;
   $('#app').innerHTML=`<div class="shell ${teacherView()?'teacher-shell':adminView()?'admin-shell':'student-shell'}"><a class="skip-link" href="#main">Ir al contenido</a><aside class="sidebar"><div class="sidebar-head">${brand}<button type="button" class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="main-nav">☰ Menú</button></div><div class="nav-heading">Espacio académico</div><nav id="main-nav" aria-label="Navegación principal">${visibleNav().map(([id,icon,label])=>`<button class="nav ${id===active?'active':''}" ${id===active?'aria-current="page"':''} data-page="${id}" ${id==='cursos'&&courseId?`data-id="${e(courseId)}"`:''}><span aria-hidden="true">${glyph(id)}</span>${label}</button>`).join('')}</nav><footer><small>Fundación IETDH Medical Duarte</small></footer></aside><div><header class="top"><strong class="portal-name">${teacherView()?'Portal Docentes':adminView()?'Portal Administración':'Portal Estudiantes'}</strong><button class="btn secondary" id="refresh-state" title="Actualizar información">↻ Actualizar</button><div class="profile"><span class="avatar" aria-hidden="true">${e(user.name.split(/\s+/).slice(0,2).map(n=>n[0]).join(''))}</span><div><strong>${e(user.name)}</strong><small>${roleName[user.role]+(user.role==='student'?' · '+e(user.id):'')}</small></div></div><button class="btn secondary" id="logout">Cerrar sesión</button></header><main id="main" tabindex="-1">${courseId&&!adminView()?`<div class="course-context"><div>${btn('← Todos los cursos','cursos','',true)}<strong>${moduleName(courseId)}</strong><span class="pill blue">${e(phaseNames[modules[0]?.phase]||'En desarrollo')}</span></div></div>`:''}${(content[page]||dashboard)()}</main></div></div>`;
   if($('#attendance-lesson'))$('#attendance-lesson').value=lessonChoice;
@@ -238,7 +238,7 @@ function updateLimit(){
   f.elements.count.max=limit;
   f.elements.count.disabled=!limit;
   f.querySelector('button').disabled=!limit;
-  $('#question-limit').textContent=limit?`Máximo disponible: ${limit} preguntas.`:'Selecciona uno o más temas.';
+  $('#question-limit').textContent=limit?`Máximo disponible: ${limit} preguntas.`:'Selecciona uno o más temas de una sola sesión.';
 }
 
 
@@ -322,7 +322,7 @@ function questionRow(q=['','','','']){
 const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${e(value)}">`;
 function managementHome(){
   return title('Gestión general','Selecciona el área que deseas administrar.')+
-  '<div class="grid">'+[['materias','Materias','Organización académica del catálogo.'],['catalogo','Cursos','Catálogo independiente de salones.'],['salones','Salones','Grupos y matrículas.'],['asignaciones','Asignaciones','Relaciona cursos, salones y fechas.'],['contenido','Módulos y sesiones','Contenido, ponderaciones y profesores.']].map(([id,name,desc])=>panel(name,'<p>'+desc+'</p>'+btn('Administrar',id))).join('')+'</div>';
+  '<div class="grid">'+[['materias','Materias','Organización académica del catálogo.'],['catalogo','Cursos','Catálogo independiente de salones.'],['salones','Salones','Grupos y matrículas.'],['asignaciones','Asignaciones','Relaciona cursos, salones y fechas.'],['modulos','Módulos','Contenido reutilizable sin fechas.'],['contenido','Planificación','Sesiones, ponderaciones y profesores.']].map(([id,name,desc])=>panel(name,'<p>'+desc+'</p>'+btn('Administrar',id))).join('')+'</div>';
 }
 function catalogStatus(kind,item){
   return form('catalog-status',hidden('kind',kind)+hidden('id',item.id)+hidden('status',item.inactive?'active':'inactive')+submit(item.inactive?'Reactivar':'Desactivar'));
@@ -347,6 +347,16 @@ function offeringCatalog(){
   if(detail==='nuevo')return btn('Volver','asignaciones','',true)+title('Nueva asignación','Cada curso seleccionado se asociará a cada salón seleccionado.')+panel('Cursos y salones',form('course-offering','<div class="grid"><fieldset><legend>Cursos</legend>'+check('courses',data.courses||[])+'</fieldset><fieldset><legend>Salones</legend>'+check('classrooms',data.classrooms||[])+'</fieldset></div><div class="grid">'+input('startDay','Inicio','date')+input('endDay','Fin','date')+'</div>'+submit('Crear asociaciones')));
   return title('Asignaciones','Gestiona las ofertas académicas por salón.')+btn('Nueva asignación','asignaciones','nuevo')+panel('Asignaciones existentes',table(['Curso','Salón','Inicio','Fin','Acción'],modules.map(m=>[e(m.name),e(data.classrooms?.find(r=>r.id===m.classroomId)?.name),e(m.startDay||'Sin definir'),e(m.endDay||'Sin definir'),btn('Configurar','contenido',m.id,true)])));
 }
+function moduleCatalogView(){
+  const list=data.moduleCatalog||[],[id,sessionId]=detail.split('/'),m=list.find(x=>x.id===id),l=m?.sessions.find(x=>x.id===sessionId);
+  if(m&&sessionId)return btn('Volver al módulo','modulos',m.id,true)+title(l?'Editar contenido':'Nueva sesión de plantilla','No se asigna fecha ni horario hasta programar la sesión.')+panel('Contenido',form('module-template-session-save',hidden('template',m.id)+hidden('id',l?.id||'')+filled('name','Nombre de la sesión',l?.name,'text','maxlength="100"')+'<div id="topics-editor" class="stack">'+(l?.topics||[undefined]).map(topicRow).join('')+'</div><button type="button" class="btn secondary" data-editor="topic-add">Agregar tema</button>'+submit('Guardar contenido')));
+  if(id==='nuevo'||m)return btn('Volver a módulos','modulos','',true)+title(m?'Editar módulo':'Nuevo módulo','Catálogo reutilizable, independiente de fechas y salones.')+panel('Información',form('module-template-save',hidden('id',m?.id||'')+filled('name','Nombre',m?.name,'text','maxlength="100"')+filled('desc','Descripción',m?.desc,'text','maxlength="500"')+submit('Guardar módulo')))+(m?panel('Contenido del módulo',(!m.inactive?btn('Añadir sesión','modulos',m.id+'/nueva'):'')+table(['Sesión','Estado','Acciones'],m.sessions.map(l=>[e(l.name),l.inactive?'Inactiva':'Activa',btn('Editar','modulos',m.id+'/'+l.id,true)+form('module-template-session-status',hidden('template',m.id)+hidden('id',l.id)+hidden('status',l.inactive?'active':'inactive')+submit(l.inactive?'Reactivar':'Desactivar'))]))):'');
+  return title('Módulos','Crea contenido una vez y reutilízalo en distintos cursos y salones.')+btn('Nuevo módulo','modulos','nuevo')+panel('Módulos registrados',table(['Nombre','Sesiones','Estado','Acciones'],list.map(m=>[e(m.name),m.sessions.length,m.inactive?'Inactivo':'Activo',btn('Administrar','modulos',m.id,true)+catalogStatus('module-template',m)])));
+}
+function assignedModules(m){
+  const items=m.moduleAssignments||[],available=(data.moduleCatalog||[]).filter(x=>!x.inactive&&!items.some(i=>i.templateId===x.id));
+  return panel('Módulos asignados',`<div class="stack">${available.length?form('module-template-assign',hidden('module',m.id)+select('template',available.map(x=>[x.id,x.name]),'Módulo del catálogo')+'<div class="grid">'+filled('startDay','Inicio',m.startDay,'date')+filled('endDay','Fin',m.endDay,'date')+'</div>'+submit('Asignar módulo')):empty('No hay módulos nuevos disponibles.')} ${items.map(i=>`<details class="module-detail"><summary>${e(i.name)} · ${e(i.startDay)} — ${e(i.endDay)} · ${i.inactive?'Desactivado':'Asignado'}</summary><div class="stack">${form('module-instance-dates',hidden('module',m.id)+hidden('instance',i.id)+'<div class="grid">'+filled('startDay','Inicio',i.startDay,'date')+filled('endDay','Fin',i.endDay,'date')+'</div>'+submit('Actualizar fechas'))}${form('module-instance-status',hidden('module',m.id)+hidden('instance',i.id)+hidden('status',i.inactive?'active':'inactive')+submit(i.inactive?'Reactivar módulo':'Desactivar módulo'))}${(()=>{const pending=i.sessions.filter(l=>!m.lessons.some(x=>x.moduleInstance===i.id&&x.sessionTemplate===l.id));return !i.inactive&&pending.length?form('module-template-schedule',hidden('module',m.id)+hidden('instance',i.id)+select('sessionTemplate',pending.map(l=>[l.id,l.name]),'Sesión')+'<div class="grid">'+filled('day','Fecha',i.startDay,'date')+filled('start','Hora inicial','14:00','time')+filled('end','Hora final','17:00','time')+'</div>'+submit('Programar sesión')):empty('No hay sesiones pendientes de programar.');})()}</div></details>`).join('')}</div>`);
+}
 function adminContent(){
   const [moduleId,lessonId]=detail.split('/');
   const m=modules.find(m=>m.id===moduleId);
@@ -361,7 +371,7 @@ function adminContent(){
   }
   const moduleForm=form('module-save',hidden('module',m?.id||'')+(!m?select('classroom',(data.classrooms||[]).map(r=>[r.id,r.name]),'Salón inicial'):'')+filled('name','Nombre del módulo',m?.name,'text','maxlength="100"')+filled('desc','Descripción',m?.desc,'text','maxlength="500"')+submit(m?'Guardar módulo':'Crear módulo'));
   if(m)return `<div>${btn('Todos los módulos','contenido','',true)}</div>`+title(e(m.name),'Administra las sesiones y el contenido del módulo.')+
-    panel('Información del módulo',moduleForm)+panel('Fechas de asignación',form('offering-dates',hidden('module',m.id)+filled('startDay','Inicio',m.startDay,'date')+filled('endDay','Fin',m.endDay,'date')+submit('Guardar fechas')))+panel('Ponderaciones',form('module-weights',hidden('module',m.id)+`<div class="grid">${input('activities','Actividades y quices (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.activities??20}"`)}${input('exams','Exámenes (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.exams??40}"`)}${input('projects','Proyectos (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.projects??40}"`)}</div>`+submit('Guardar ponderaciones')))+teacherAssignment(m)+panel('Sesiones',`<div>${btn('Agregar sesión','contenido',m.id+'/nueva')}</div>`+lessons.filter(l=>l.module===m.id).map(l=>`<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${date(l.day)} · ${l.start}–${l.end}</p></div>${btn('Editar sesión','contenido',m.id+'/'+l.id,true)}</div>`).join(''))+
+    panel('Información del módulo',moduleForm)+panel('Fechas de asignación',form('offering-dates',hidden('module',m.id)+filled('startDay','Inicio',m.startDay,'date')+filled('endDay','Fin',m.endDay,'date')+submit('Guardar fechas')))+panel('Ponderaciones',form('module-weights',hidden('module',m.id)+`<div class="grid">${input('activities','Actividades y quices (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.activities??20}"`)}${input('exams','Exámenes (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.exams??40}"`)}${input('projects','Proyectos (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.projects??40}"`)}</div>`+submit('Guardar ponderaciones')))+teacherAssignment(m)+assignedModules(m)+panel('Sesiones',`<div>${btn('Agregar sesión','contenido',m.id+'/nueva')}</div>`+lessons.filter(l=>l.module===m.id).map(l=>`<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${date(l.day)} · ${l.start}–${l.end}</p></div>${btn('Editar sesión','contenido',m.id+'/'+l.id,true)}</div>`).join(''))+
     panel('Estado de la asignación',form(m.inactive?'offering-reactivate':'module-delete',hidden('module',m.id)+submit(m.inactive?'Reactivar asignación':'Desactivar asignación')));
   return title('Contenido del curso','Publica los módulos, sesiones, temas y bancos de preguntas de Enfermería.')+
     panel('Módulos publicados',modules.map(m=>`<div class="row listrow"><strong>${e(m.name)} · ${e(data.classrooms?.find(r=>r.id===m.classroomId)?.name||'')}</strong>${btn('Administrar módulo','contenido',m.id,true)}</div>`).join('')||empty('Aún no hay módulos.'))+
@@ -420,7 +430,8 @@ async function api(path,values){
   return result;
 }
 function go(target,id){
-  if(target==='gestion')managementOpen=!managementOpen;
+  if(target==='gestion'){managementOpen=!managementOpen;}
+  else if(['materias','catalogo','salones','asignaciones','modulos','contenido'].includes(target))managementOpen=true;
   if(!adminView()){
     if(target==='inicio'||target==='perfil'||target==='cursos'&&!id){courseId='';}
     else if(target==='cursos'&&fullData?.modules.some(m=>m.id===id))courseId=id;
@@ -484,7 +495,7 @@ document.addEventListener('change',event=>{
   const action=target.form?.dataset.action;
   if(action==='feedback'&&target.name==='kind')updateReasons();
   if(action==='quiz-create'&&target.name==='module')updateTopics();
-  if(action==='quiz-create'&&target.name==='topic')updateLimit();
+  if(action==='quiz-create'&&target.name==='topic'){if(target.checked){const id=target.value.split('/')[0];target.form.querySelectorAll('[name=topic]').forEach(x=>{if(x.value.split('/')[0]!==id)x.checked=false;});}updateLimit();}
 });
 document.addEventListener('input',event=>{
   const term=event.target.value.trim().toLowerCase();
@@ -509,7 +520,7 @@ document.addEventListener('submit',async event=>{
   if(action==='quiz-create'){values.topic=fields.getAll('topic');values.lesson=values.topic[0]?.split('/')[0];}
   if(action==='module-teachers')values.teachers=fields.getAll('teachers');
   if(action==='course-offering'){values.courses=fields.getAll('courses');values.classrooms=fields.getAll('classrooms');}
-  if(action==='lesson-save')values.topics=JSON.stringify([...f.querySelectorAll('.topic-editor')].map(t=>({
+  if(['lesson-save','module-template-session-save'].includes(action))values.topics=JSON.stringify([...f.querySelectorAll('.topic-editor')].map(t=>({
     name:t.querySelector('[name=topic-name]').value,text:t.querySelector('[name=topic-text]').value,
     q:[...t.querySelectorAll('.question-editor')].map(q=>[0,1,2,3].map(i=>q.querySelector('[name=q'+i+']').value))
   })));
@@ -521,6 +532,8 @@ document.addEventListener('submit',async event=>{
     if(action==='evaluation-delete')go(page);
     else if(action==='course-save')go('catalogo');
     else if(action==='subject-save')go('materias');
+    else if(action==='module-template-save')go('modulos');
+    else if(action==='module-template-session-save')go('modulos',values.template);
     else if(action==='classroom-save')go('salones');
     else if(action==='course-offering')go('asignaciones');
     else if(action==='module-delete'||action==='module-save'&&!values.module)go('contenido');
