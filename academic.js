@@ -186,7 +186,7 @@ function manage(d,a,v,students){
     if(!day(v.startDay)||!day(v.endDay)||v.startDay>v.endDay||m.startDay&&v.startDay<m.startDay||m.endDay&&v.endDay>m.endDay)fail('Las fechas del módulo deben estar dentro de las del curso.');
     m.moduleAssignments??=[];
     if(m.moduleAssignments.some(x=>x.templateId===item.id))fail('Este módulo ya está asignado al curso y salón.',409);
-    m.moduleAssignments.push({id:randomUUID(),templateId:item.id,name:item.name,desc:item.desc,startDay:v.startDay,endDay:v.endDay,sessions:structuredClone(item.sessions.filter(x=>!x.inactive))});
+    m.moduleAssignments.push({id:randomUUID(),templateId:item.id,name:item.name,desc:item.desc,startDay:v.startDay,endDay:v.endDay,sessions:JSON.parse(JSON.stringify(item.sessions.filter(x=>!x.inactive)))});
     return 'Módulo asignado. Programa sus sesiones cuando lo necesites.';
   }
   if(a==='module-instance-dates'||a==='module-instance-status'||a==='module-template-schedule'){
@@ -203,7 +203,7 @@ function manage(d,a,v,students){
     const l=item.sessions.find(x=>x.id===v.sessionTemplate);
     if(item.inactive||!l||!day(v.day)||v.day<item.startDay||v.day>item.endDay||!time(v.start)||!time(v.end)||v.start>=v.end)fail('Selecciona una sesión y horario dentro del módulo.');
     if(m.lessons.some(x=>x.moduleInstance===item.id&&x.sessionTemplate===l.id))fail('La sesión ya está programada. Edítala desde el listado.',409);
-    m.lessons.push({id:randomUUID(),moduleInstance:item.id,sessionTemplate:l.id,name:l.name,topics:structuredClone(l.topics),day:v.day,start:v.start,end:v.end});
+    m.lessons.push({id:randomUUID(),moduleInstance:item.id,sessionTemplate:l.id,name:l.name,topics:JSON.parse(JSON.stringify(l.topics)),day:v.day,start:v.start,end:v.end});
     return 'Sesión programada.';
   }
   if(a==='template-save'){
