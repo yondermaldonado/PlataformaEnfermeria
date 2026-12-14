@@ -1,5 +1,6 @@
 
 import { randomUUID, randomInt } from 'node:crypto';
+import {defaultWeights,validateWeights,calculateGrade,addBonus} from './academic-rules-v6.js';
 
 export const reasons={
   happy:['Participación en clase','Realización de una actividad','Trabajo en equipo','Puntualidad','Otro'],
@@ -20,7 +21,7 @@ const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&new Date(d).toJ
 const remove=(items,id)=>items.splice(items.findIndex(item=>item.id===id),1);
 const lessons=d=>d.modules.flatMap(m=>m.lessons.map(l=>({...l,module:m.id})));
 const recordKey=(a,b)=>`${a}/${b}`;
-const managementActions=new Set(['evaluation-unpublish','evaluation-republish','evaluation-edit','evaluation-delete']);
+const managementActions=new Set(['evaluation-unpublish','evaluation-republish','evaluation-edit','evaluation-delete','evaluation-deadline']);
 const evaluation=(d,id)=>[...d.quizzes,...d.assignments].find(x=>x.id===id);
 const hasHistory=(d,id)=>[d.scores,d.submissions].some(map=>Object.keys(map).some(k=>k.startsWith(id+'/')));
 const visibleEvaluation=(d,x,id)=>!x.unpublished||Boolean(d.scores[recordKey(x.id,id)]||d.submissions[recordKey(x.id,id)]);
@@ -52,6 +53,12 @@ export function view(d,user,students,now=new Date()){
     const filterMap=(map,set)=>Object.fromEntries(Object.entries(map).filter(([k])=>set.has(k.split('/')[0])));
     d={...d,modules:allowed,assignments,quizzes,templates:d.templates.filter(x=>ids.has(x.module)),closed:d.closed.filter(x=>ls.has(x)),attendance:d.attendance.filter(x=>ls.has(x.lesson)),feedback:d.feedback.filter(x=>ls.has(x.lesson)),scores:filterMap(d.scores,ev),submissions:filterMap(d.submissions,ev),bases:filterMap(d.bases,ids),bonuses:filterMap(d.bonuses,ids),read:Object.fromEntries(Object.entries(d.read).filter(([k])=>ls.has(k.split('/')[1])))};
   }
+  const calculated={};
+  for(const m of d.modules)for(const s of user.role==='student'?[user]:students){
+    const items=[...d.assignments,...d.quizzes.map(q=>({...q,type:'Quiz'}))].filter(x=>x.module===m.id&&(!x.unpublished||d.scores[recordKey(x.id,s.id)]||d.submissions[recordKey(x.id,s.id)]));
+    calculated[recordKey(m.id,s.id)]=calculateGrade(items.map(x=>({type:x.type,score:d.scores[recordKey(x.id,s.id)]?.value??null})),m.weights||defaultWeights,d.bonuses[recordKey(m.id,s.id)]?.points||0).base;
+  }
+  d={...d,bases:calculated};
   const modules=d.modules.map(m=>({...m,teacherIds:user.role==='admin'?m.teacherIds:undefined,lessons:m.lessons.map(l=>({...l,topics:l.topics.map(t=>({...t,q:user.role==='admin'?t.q:t.q.map(()=>null)}))}))}));
   if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students:[]};
   const quizzes=d.quizzes.map(q=>({...q,questions:q.questions.map(({text,options})=>({text,options}))}));
@@ -89,6 +96,11 @@ function manage(d,a,v){
     d.templates??=[];if(!d.templates.some(x=>x.id===v.id))fail('Evaluación no encontrada.',404);
     remove(d.templates,v.id);return 'Evaluación retirada del banco.';
   }
+  if(a==='module-weights'){
+    if(!m)fail('Módulo inexistente.',404);
+    try{m.weights=validateWeights({activities:number(v.activities,0,100),exams:number(v.exams,0,100),projects:number(v.projects,0,100)});}catch(e){fail(e.message);}
+    return 'Ponderaciones guardadas.';
+  }
   if(a==='module-save'){
     const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
     if(v.module&&!m)fail('El módulo ya no existe.',404);
@@ -103,7 +115,7 @@ function manage(d,a,v){
       remove(d.modules,m.id);
     }else if(a==='lesson-delete'){
       if(!l)fail('La sesión ya no existe.',404);
-      if(d.closed?.includes(l.id)||d.attendance.some(x=>x.lesson===l.id)||d.feedback.some(x=>x.lesson===l.id)||Object.keys(d.read).some(k=>k.endsWith('/'+l.id))||d.quizzes.some(q=>q.lessonIds?.includes(l.id)))fail('La sesión tiene historial académico y no se puede eliminar.');
+      if(hasEnded(l)||d.closed?.includes(l.id)||d.attendance.some(x=>x.lesson===l.id)||d.feedback.some(x=>x.lesson===l.id)||Object.keys(d.read).some(k=>k.endsWith('/'+l.id))||d.quizzes.some(q=>q.lessonIds?.includes(l.id)))fail('La sesión tiene historial académico y no se puede eliminar.');
       remove(m.lessons,l.id);
     }else{
       if(v.lesson&&!l)fail('La sesión ya no existe.',404);
@@ -117,7 +129,7 @@ function manage(d,a,v){
   return 'Contenido actualizado.';
 }
 const permissions={
-  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers']),
+  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights']),
   teacher:new Set(['attendance','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close',...managementActions]),
   student:new Set(['read','deliver','quiz-answer'])
 };
@@ -140,6 +152,12 @@ export function apply(d,user,students,a,v,now=new Date()){
   if(managementActions.has(a)){
     const item=evaluation(d,v.id);
     if(!item)fail('La evaluación no existe.',404);
+    if(a==='evaluation-deadline'){
+      const deadline=needed(v.deadline,30);
+      if(!day(deadline.slice(0,10))||deadline[10]!=='T'||!time(deadline.slice(11))||new Date(deadline+'-05:00')<=now)fail('Selecciona una fecha futura de Colombia.');
+      if(d.quizzes.includes(item))item.startDeadline=deadline;else item.deadline=deadline;
+      return 'Plazo actualizado.';
+    }
     if(a==='evaluation-unpublish'){item.unpublished=true;return 'Evaluación despublicada.';}
     if(a==='evaluation-republish'){delete item.unpublished;return 'Evaluación publicada nuevamente.';}
     if(hasHistory(d,item.id))fail('La evaluación tiene entregas o calificaciones y no se puede editar ni eliminar.',409);
@@ -192,7 +210,7 @@ export function apply(d,user,students,a,v,now=new Date()){
       return 'Evaluación publicada.';
     case 'score':
       if(!student||!d.assignments.some(x=>x.id===v.id))fail('La evaluación o el estudiante no existe.',404);
-      d.scores[sk]={value:number(v.score,0,100),comment:text(v.comment)};
+      {const previous=d.scores[sk];d.scores[sk]={value:number(v.score,0,100),comment:text(v.comment),history:[...(previous?.history||[]),...(previous?[{value:previous.value,comment:previous.comment,teacher:user.id,replacedAt:now.toISOString()}]:[])],teacher:user.id,updatedAt:now.toISOString()};}
       return 'Calificación guardada.';
     case 'read':
       if(!all.some(x=>x.id===v.id))fail('La sesión no existe.',404);
@@ -233,16 +251,15 @@ export function apply(d,user,students,a,v,now=new Date()){
       const answers=q.questions.map((_,i)=>number(v['answer-'+i],0,2));
       if(!answers.every(Number.isInteger))fail('Selecciona una opción por pregunta.');
       const correct=q.questions.filter((item,i)=>item.correct===answers[i]).length;
-      d.scores[k]={value:Math.round(correct/q.questions.length*10000)/100,correct};
+      d.scores[k]={value:Math.round(correct/q.questions.length*10000)/100,correct,answers,submittedAt:now.toISOString()};
       return 'Quiz calificado.';
     }
     case 'base':
     case 'bonus':
       if(!student||!m)fail('Selecciona un estudiante y un módulo.');
-      if(a==='base')d.bases[mk]=number(v.base,0,100);
+      if(a==='base')fail('La nota del módulo se calcula automáticamente.',403);
       else{
-        if(d.bases[mk]==null)fail('Guarda primero la nota base.');
-        d.bonuses[mk]={points:number(v.points,0,10),reason:needed(v.reason)};
+        try{d.bonuses[mk]=addBonus(d.bonuses[mk]?.entries??d.bonuses[mk],number(v.points,0,10),needed(v.reason),user.id,now);}catch(e){fail(e.message);}
       }
       return 'Nota del módulo actualizada.';
   }
