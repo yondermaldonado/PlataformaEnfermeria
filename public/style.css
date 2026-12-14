@@ -54,3 +54,5 @@ body{line-height:1.5}h1{font-size:clamp(1.65rem,3vw,2.25rem);line-height:1.2}h2{
 .course-search{max-width:520px}.evaluation-card .btn{align-self:flex-start}.evaluation-card .quiz-score{font-size:1.5rem;color:#08794e}.evaluation-card small{color:var(--muted);line-height:1.5}
 .module-detail{border:1px solid var(--line);padding:16px;border-radius:12px}.module-detail summary{font-weight:650;color:var(--navy);cursor:pointer}.module-detail[open] summary{margin-bottom:18px}.module-detail form+form{border-top:1px solid var(--line);padding-top:16px}
 @media(max-width:760px){.course-hero{padding:20px;flex-direction:column}.course-grid,.evaluation-grid{gap:12px}.course-tile,.evaluation-card{padding:18px}}
+
+.detail-tabs{display:flex;flex-wrap:wrap;gap:10px;padding-bottom:16px;border-bottom:1px solid var(--line)}.detail-tabs .btn{font-size:.9rem}.detail-tabs .secondary{background:#fff;border:1px solid var(--line)}
