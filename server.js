@@ -7,6 +7,7 @@ import {readFileSync} from 'node:fs';
 import {createGoogle,opaque} from './google.js';
 import {modules as starter} from './course.js';
 import {apply,emptyState,fail,text,view,migrateClassrooms,migrateCalendar} from './academic.js';
+import {migrateUniversity,seedUniversity} from './university.js';
 
 const scrypt=promisify(derive);
 const digest=token=>createHash('sha256').update(token).digest('hex');
@@ -82,12 +83,18 @@ await db.transact(async()=>{
     migrateCalendar(state);
     await run('UPDATE academic SET payload=? WHERE id=1',JSON.stringify(state));
   }
+  if(state.universityVersion!==8){
+    await run('INSERT OR IGNORE INTO academic_migration_backup VALUES (?,?,?)','before-v8-university',JSON.stringify(state),stamp());
+    migrateUniversity(state,await roster());
+    seedUniversity(state);
+    await run('UPDATE academic SET payload=? WHERE id=1',JSON.stringify(state));
+  }
 });
 const requests=()=>all("SELECT id,name,email,requested_role,status,role,created,reviewed FROM accounts WHERE role!='admin' ORDER BY created DESC");
 const account=a=>({id:a.id,name:a.name,email:a.email,role:a.role});
 async function snapshot(a,d){
   d=d||await load();
-  return {user:account(a),data:view(d,a,await roster()),requests:a.role==='admin'?await requests():[]};
+  return {user:account(a),data:view(d,a,[...await roster(),...(d.demoStudents||[])]),requests:a.role==='admin'?await requests():[]};
 }
 const transact=task=>db.transact(task);
 // Una sola cola protege las transacciones locales/remotas de solicitudes simultáneas.
@@ -268,7 +275,7 @@ export const server=createServer((req,res)=>serial(async()=>{
       const result=await transact(async()=>{
         const d=await load();
         if(v.action==='module-teachers'&&a.role==='admin'){const teachers=await all("SELECT id FROM accounts WHERE role='teacher' AND status='approved'");if(!Array.isArray(v.teachers)||v.teachers.some(id=>!teachers.some(t=>t.id===id)))fail('Selecciona docentes aprobados.');}
-        const message=apply(d,a,await roster(),v.action,v);
+        const message=apply(d,a,[...await roster(),...(d.demoStudents||[])],v.action,v);
         await run('UPDATE academic SET payload=? WHERE id=1',JSON.stringify(d));
         return {...await snapshot(a,d),message};
       });
