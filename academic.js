@@ -147,7 +147,7 @@ export function view(d,user,students,now=new Date()){
     for(const instance of m.moduleAssignments||[])moduleGrades[recordKey(instance.id,s.id)]=calculateGrade(entries(items.filter(x=>evaluationInstance(m,x)?.id===instance.id)),instance.weights||m.weights||defaultWeights,0);
   }
   d={...d,bases:calculated,moduleGrades};
-  const modules=d.modules.map(m=>({...m,legacyTeachers:user.role==='admin'?m.legacyTeachers:undefined,moduleAssignments:user.role==='admin'?m.moduleAssignments:(m.moduleAssignments||[]).map(({sessions,...x})=>({...x,phase:offeringStatus(d,x,now)})),phase:offeringStatus(d,m,now),classroomName:d.classrooms?.find(r=>r.id===m.classroomId)?.name,teacherIds:user.role==='admin'?m.teacherIds:undefined,lessons:m.lessons.map(l=>({...l,topics:l.topics.map(t=>({...t,q:user.role==='admin'?t.q:t.q.map(()=>null)}))}))}));
+  const modules=d.modules.map(m=>({...m,legacyTeachers:user.role==='admin'?m.legacyTeachers:undefined,moduleAssignments:user.role==='admin'?m.moduleAssignments?.map(({legacyDates,...x})=>x):(m.moduleAssignments||[]).map(({sessions,legacyDates,...x})=>({...x,phase:offeringStatus(d,x,now)})),phase:offeringStatus(d,m,now),classroomName:d.classrooms?.find(r=>r.id===m.classroomId)?.name,teacherIds:user.role==='admin'?m.teacherIds:undefined,lessons:m.lessons.map(l=>({...l,topics:l.topics.map(t=>({...t,q:user.role==='admin'?t.q:t.q.map(()=>null)}))}))}));
   if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students,classrooms:d.classrooms||[],courses:(d.courses||[]).map(({subjectId,...course})=>course),moduleCatalog:d.calendarVersion===7?[]:d.moduleCatalog||[],calendarHistory:d.calendarHistory||[]};
   const quizzes=d.quizzes.map(q=>{
     const {exceptions,starts,...safe}=q;
@@ -230,7 +230,7 @@ function manage(d,a,v,students,now){
     for(const m of d.modules.filter(x=>x.courseId===c.id&&!x.inactive)){
      syncCurriculum(c,m);
      if(v.id){const instance=m.moduleAssignments.find(x=>x.sourceId===i.id);const l=m.lessons.find(x=>x.moduleInstance===instance?.id&&x.sessionTemplate===v.id);if(l&&!lockedLesson(d,l,now))Object.assign(l,{name:fields.name,topics:copy(fields.topics)});}
-     if(m.calendarMode==='automatic'&&m.calendarAnchor)planCalendar(d,m,m.calendarAnchor,m.calendarStartTime,m.calendarEndTime,now,'Actualización del contenido del curso');
+     if(!v.id&&m.calendarMode==='automatic'&&m.calendarAnchor)planCalendar(d,m,m.calendarAnchor,m.calendarStartTime,m.calendarEndTime,now,'Nueva sesión del curso');
     }
     return 'Sesión guardada y planificación actualizada.';
   }
@@ -242,7 +242,7 @@ function manage(d,a,v,students,now){
     for(const m of targets)if(m.lessons.some(l=>!l.cancelled&&l.day>=v.day&&lockedLesson(d,l,now)))fail('Una sesión afectada ya comenzó o tiene historial de asistencia. No se realizaron cambios.',409);
     if(v.scope==='all'){d.calendarBlocked??=[];if(!d.calendarBlocked.includes(v.day))d.calendarBlocked.push(v.day);}
     for(const m of targets){m.calendarBlocked??=[];if(!m.calendarBlocked.includes(v.day))m.calendarBlocked.push(v.day);postponeDay(d,m,v.day,reason,now);}
-    d.calendarHistory??=[];d.calendarHistory.push({day:v.day,scope:v.scope,offerings:targets.map(m=>m.id),reason,at:now.toISOString()});
+    d.calendarHistory??=[];d.calendarHistory.push({day:v.day,scope:v.scope,course:v.scope==='course'?d.courses.find(c=>c.id===v.course)?.name:undefined,offerings:targets.map(m=>m.id),reason,at:now.toISOString()});
     return targets.length+' asignaciones reprogramadas.';
   }
   if(a==='catalog-status'){
