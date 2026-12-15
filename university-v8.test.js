@@ -85,3 +85,15 @@ test('V8: migración preserva matrícula e historial anterior',()=>{
  migrateUniversity(d,[s]);assert.equal(d.enrollments[0].student,'S');assert.equal(d.enrollments[0].offering,'M');assert.equal(d.scores['A/S'].value,90);
  assert.equal(view(d,{...s,role:'student'},[s],now).modules.length,1);
 });
+
+test('V8: cancelación general de demostración no afecta cursos reales',()=>{
+ const {d,act}=fixture();
+ const sample=d.modules.find(m=>m.id==='demo-course-3-offer'),day=sample.lessons[0].day;
+ d.modules.push({...sample,id:'real-control',demo:false,classroomId:'real-control-room',lessons:sample.lessons.map(l=>({...l,id:'real-'+l.id}))});
+ const real=d.modules.at(-1),previous=real.lessons[0].day;
+ act('calendar-cancel',{scope:'all',demoScope:'demo',day,reason:'Prueba general'});
+ assert.equal(real.lessons[0].day,previous);
+ assert.equal(d.calendarBlockedDemo.includes(day),true);
+ assert.equal((d.calendarBlocked||[]).includes(day),false);
+ assert.equal(sample.lessons[0].day!==previous,true);
+});
