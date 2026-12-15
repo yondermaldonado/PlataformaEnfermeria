@@ -45,7 +45,7 @@ export function migrateCalendar(d){
   const count=Math.max(1,...offers.map(m=>(m.moduleAssignments||[]).length+(m.lessons.some(l=>!l.moduleInstance)&&(m.moduleAssignments||[]).length?1:0)));
   c.curriculum=Array.from({length:count},(_,i)=>ordinal(i+1));
   for(const m of offers){
-   m.calendarMode='legacy';m.calendarBlocked??=[];
+   m.calendarMode='legacy';m.legacyCalendar=true;m.calendarBlocked??=[];
    const existing=m.moduleAssignments||[];
    m.moduleAssignments=existing.map((x,i)=>({...x,legacyName:x.name,number:i+1,sourceId:c.curriculum[i].id,name:'Módulo '+(i+1),legacyDates:{start:x.startDay,end:x.endDay},startDay:undefined,endDay:undefined,sessions:x.sessions||[]}));
    if(!m.moduleAssignments.length||m.lessons.some(l=>!l.moduleInstance)&&existing.length){
@@ -55,10 +55,12 @@ export function migrateCalendar(d){
     const i=m.moduleAssignments.find(x=>x.id===l.moduleInstance)||m.moduleAssignments.at(-1);l.moduleInstance=i.id;
     if(!l.sessionTemplate||!i.sessions.some(x=>x.id===l.sessionTemplate)){
      l.sessionTemplate=l.sessionTemplate||randomUUID();i.sessions.push({id:l.sessionTemplate,name:l.name,topics:copy(l.topics)});
-    }
+    }else Object.assign(i.sessions.find(x=>x.id===l.sessionTemplate),{name:l.name,topics:copy(l.topics)});
    }
    deriveDates(m);
   }
+  // The first existing group with content supplies a reference curriculum; do not inject its old sessions into other historical groups.
+  for(const source of c.curriculum){const i=offers.map(m=>m.moduleAssignments.find(x=>x.sourceId===source.id)).find(x=>x?.sessions.length);if(i)source.sessions=copy(i.sessions).map(x=>({...x,legacyImport:true}));}
  }
  return true;
 }
@@ -71,7 +73,7 @@ function syncCurriculum(c,m){
   if(!i){i={...ordinal(source.number),sourceId:source.id};m.moduleAssignments.push(i);}
   for(const session of source.sessions){
    const stored=i.sessions.find(x=>x.id===session.id);
-   if(stored)Object.assign(stored,copy(session));else i.sessions.push(copy(session));
+   if(stored)Object.assign(stored,copy(session));else if(!m.legacyCalendar||!session.legacyImport)i.sessions.push(copy(session));
   }
  }
  m.moduleAssignments.sort((a,b)=>a.number-b.number);
@@ -79,15 +81,15 @@ function syncCurriculum(c,m){
 function planCalendar(d,m,first,start,end,now,reason){
  const ordered=(m.moduleAssignments||[]).flatMap(i=>i.sessions.filter(s=>!s.inactive||m.lessons.some(l=>l.moduleInstance===i.id&&l.sessionTemplate===s.id)).map(s=>({i,s,l:m.lessons.find(l=>l.moduleInstance===i.id&&l.sessionTemplate===s.id)})));
  const lastLocked=Math.max(-1,...ordered.map((x,i)=>x.l&&lockedLesson(d,x.l,now)?i:-1));
- if(ordered.slice(0,lastLocked+1).some(x=>!x.l||!lockedLesson(d,x.l,now)))fail('No se puede insertar una sesión antes de clases ya iniciadas. Añade contenido en un módulo posterior.',409);
- const last=ordered.slice(0,lastLocked+1).map(x=>x.l.day).sort().at(-1);
+ if(m.calendarMode==='automatic'&&ordered.slice(0,lastLocked+1).some(x=>!x.l||!lockedLesson(d,x.l,now)))fail('No se puede insertar una sesión antes de clases ya iniciadas. Añade contenido en un módulo posterior.',409);
+ const last=ordered.filter(x=>x.l&&lockedLesson(d,x.l,now)).map(x=>x.l.day).sort().at(-1);
  let cursor=last&&first<=last?addDays(last,1):first;
  if(cursor<bogota(now).day)cursor=bogota(now).day;
  if(cursor===bogota(now).day&&now>=new Date(cursor+'T'+start+':00-05:00'))cursor=addDays(cursor,1);
- for(const {i,s,l} of ordered.slice(lastLocked+1)){
+ for(const {i,s,l} of ordered.filter(x=>!x.l||!lockedLesson(d,x.l,now))){
   const date=nextClassDay(cursor,blockedDays(d,m));cursor=addDays(date,1);
   if(l){if(l.day!==date){l.statusHistory??=[];l.statusHistory.push({status:'rescheduled',from:l.day,to:date,reason,at:now.toISOString()});}
-   Object.assign(l,{name:s.name,topics:copy(s.topics),day:date,start,end,cancelled:false});
+   Object.assign(l,{day:date,start,end,cancelled:false});
   }else m.lessons.push({id:randomUUID(),moduleInstance:i.id,sessionTemplate:s.id,name:s.name,topics:copy(s.topics),day:date,start,end});
  }
  m.calendarMode='automatic';m.calendarAnchor=first;m.calendarStartTime=start;m.calendarEndTime=end;deriveDates(m);
@@ -189,7 +191,7 @@ export function offeringStatus(d,m,now=new Date()){
   return current<=grace.toISOString().slice(0,10)?'grace':'closed';
 }
 function manage(d,a,v,students,now){
-  if(d.calendarVersion===7&&['module-template-save','module-template-session-save','module-template-session-status','module-template-assign','module-instance-dates','module-template-schedule','offering-dates','lesson-status'].includes(a))fail('Utiliza la planificación automática del curso.',409);
+  if(d.calendarVersion===7&&['module-template-save','module-template-session-save','module-template-session-status','module-template-assign','module-instance-dates','module-instance-status','module-template-schedule','offering-dates','lesson-status','lesson-delete'].includes(a))fail('Utiliza la planificación automática del curso.',409);
   if(d.calendarVersion===7&&a==='catalog-status'&&v.kind==='module-template')fail('Los módulos pertenecen al curso.',409);
   if(a==='module-template-save'){
     d.moduleCatalog??=[];
@@ -214,7 +216,7 @@ function manage(d,a,v,students,now){
   if(a==='course-save'){
     d.courses??=[];
     const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
-    if(v.id){const c=d.courses.find(x=>x.id===v.id);if(!c)fail('Curso inexistente.',404);Object.assign(c,fields);}
+    if(v.id){const c=d.courses.find(x=>x.id===v.id);if(!c)fail('Curso inexistente.',404);if(d.calendarVersion===7&&v.moduleCount!==undefined){const count=number(v.moduleCount,c.curriculum.length,100);if(!Number.isInteger(count))fail('Ingresa una cantidad entera de módulos.');while(c.curriculum.length<count)c.curriculum.push(ordinal(c.curriculum.length+1));for(const m of d.modules.filter(x=>x.courseId===c.id))syncCurriculum(c,m);}Object.assign(c,fields);}
     else if(d.calendarVersion===7){const count=number(v.moduleCount,1,100);if(!Number.isInteger(count))fail('Ingresa una cantidad entera de módulos.');d.courses.push({id:randomUUID(),...fields,curriculum:Array.from({length:count},(_,i)=>ordinal(i+1))});}
     else d.courses.push({id:randomUUID(),...fields});
     return 'Curso guardado.';
@@ -227,14 +229,15 @@ function manage(d,a,v,students,now){
     else i.sessions.push({id:randomUUID(),...fields});
     for(const m of d.modules.filter(x=>x.courseId===c.id&&!x.inactive)){
      syncCurriculum(c,m);
+     if(v.id){const instance=m.moduleAssignments.find(x=>x.sourceId===i.id);const l=m.lessons.find(x=>x.moduleInstance===instance?.id&&x.sessionTemplate===v.id);if(l&&!lockedLesson(d,l,now))Object.assign(l,{name:fields.name,topics:copy(fields.topics)});}
      if(m.calendarMode==='automatic'&&m.calendarAnchor)planCalendar(d,m,m.calendarAnchor,m.calendarStartTime,m.calendarEndTime,now,'Actualización del contenido del curso');
     }
     return 'Sesión guardada y planificación actualizada.';
   }
   if(a==='calendar-cancel'){
     if(!day(v.day)||v.day<bogota(now).day)fail('Selecciona una fecha de hoy o futura.');
-    if(!['all','offering'].includes(v.scope))fail('Selecciona el alcance.');
-    const reason=needed(v.reason),targets=d.modules.filter(m=>!m.inactive&&offeringStatus(d,m,now)!=='inactive'&&(v.scope==='all'||m.id===v.module)&&m.lessons.some(l=>!l.cancelled&&l.day===v.day));
+    if(!['all','course','offering'].includes(v.scope))fail('Selecciona el alcance.');
+    const reason=needed(v.reason),targets=d.modules.filter(m=>!m.inactive&&offeringStatus(d,m,now)!=='inactive'&&(v.scope==='all'||v.scope==='course'&&m.courseId===v.course||v.scope==='offering'&&m.id===v.module)&&m.lessons.some(l=>!l.cancelled&&l.day===v.day));
     if(!targets.length)fail('No hay sesiones programadas para esta fecha.');
     for(const m of targets)if(m.lessons.some(l=>!l.cancelled&&l.day>=v.day&&lockedLesson(d,l,now)))fail('Una sesión afectada ya comenzó o tiene historial de asistencia. No se realizaron cambios.',409);
     if(v.scope==='all'){d.calendarBlocked??=[];if(!d.calendarBlocked.includes(v.day))d.calendarBlocked.push(v.day);}
@@ -279,7 +282,7 @@ function manage(d,a,v,students,now){
   const m=d.modules.find(x=>x.id===v.module);
   if(a==='calendar-plan'){
     if(!m||offeringStatus(d,m,now)==='inactive')fail('Selecciona una asignación activa.');
-    if(!day(v.day)||v.day<bogota(now).day||!isClassDay(v.day,blockedDays(d,m))||!time(v.start)||!time(v.end)||v.start>=v.end)fail('Selecciona un día lectivo de hoy o futuro y un horario válido.');
+    if(!day(v.day)||v.day<bogota(now).day||!isClassDay(v.day,blockedDays(d,m))||!time(v.start)||!time(v.end)||v.start>=v.end||now>=new Date(v.day+'T'+v.start+':00-05:00'))fail('Selecciona un día lectivo de hoy o futuro y un horario válido.');
     const c=d.courses.find(x=>x.id===m.courseId);syncCurriculum(c,m);
     if(!m.moduleAssignments.some(i=>i.sessions.length))fail('Añade sesiones al curso antes de planificar.');
     planCalendar(d,m,v.day,v.start,v.end,now,'Planificación administrativa');return 'Calendario generado.';
@@ -359,7 +362,7 @@ function manage(d,a,v,students,now){
       remove(m.lessons,l.id);
     }else{
       if(v.lesson&&!l)fail('La sesión ya no existe.',404);
-      if(d.calendarVersion===7){if(!l)fail('Añade sesiones desde el curso.');Object.assign(l,{name:needed(v.name,100),topics:topics(v.topics)});return 'Contenido de sesión actualizado.';}
+      if(d.calendarVersion===7){if(!l)fail('Añade sesiones desde el curso.');if(lockedLesson(d,l,now))fail('La sesión ya comenzó; conserva su contenido histórico.',409);const fields={name:needed(v.name,100),topics:topics(v.topics)};Object.assign(l,fields);const item=m.moduleAssignments?.find(x=>x.id===l.moduleInstance)?.sessions.find(x=>x.id===l.sessionTemplate);if(item)Object.assign(item,copy(fields));return 'Contenido de sesión actualizado.';}
       if(!day(v.day)||!time(v.start)||!time(v.end)||v.start>=v.end)fail('Ingresa una fecha válida y un horario con inicio anterior al fin.');
       const instance=m.moduleAssignments?.find(x=>x.id===l?.moduleInstance);
       if(instance&&(v.day<instance.startDay||v.day>instance.endDay)||m.startDay&&v.day<m.startDay||m.endDay&&v.day>m.endDay)fail('La sesión debe estar dentro del periodo asignado.');
