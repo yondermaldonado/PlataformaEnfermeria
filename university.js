@@ -1,5 +1,6 @@
 // V8: matriculas por oferta, intentos, prerrequisitos y cruces de horarios.
 import {calculateGrade,defaultWeights} from './academic-rules-v6.js';
+import {addDays,nextClassDay} from './academic-calendar.js';
 export const v8=d=>d.universityVersion===8;
 export const enrollment=(d,m,id)=>d.enrollments?.find(x=>x.offering===m?.id&&x.student===id);
 export const gradeKey=(a,b)=>a+'/'+b;
@@ -41,7 +42,7 @@ export function migrateUniversity(d,students){
  if(v8(d))return false;
  d.universityVersion=8;d.passMark??=70;d.periods??=[{id:'legacy-period',name:'Periodo histórico',legacy:true}];d.enrollments??=[];d.studentProgress??={};
  for(const c of d.courses||[]){c.semester??=1;c.prerequisites??=[];}
- for(const m of d.modules){m.periodId??='legacy-period';for(const id of d.classrooms.find(r=>r.id===m.classroomId)?.students||[]){
+ for(const m of d.modules){m.periodId??='legacy-period';m.passMark??=d.passMark;for(const id of d.classrooms.find(r=>r.id===m.classroomId)?.students||[]){
   if(!enrollment(d,m,id))d.enrollments.push({offering:m.id,student:id,at:d.classrooms.find(r=>r.id===m.classroomId)?.enrolledAt?.[id]||students.find(s=>s.id===id)?.created||null,legacy:true});
  }}
  for(const s of students)d.studentProgress[s.id]??={semester:1};
@@ -62,7 +63,13 @@ export function seedUniversity(d){
   const room={id:'demo-room-'+i,name:'Grupo DEMO semestre '+i,students:[],demo:true};d.classrooms.push(room);
   for(let j=1;j<=4;j++){const id='DEMO-ENF-'+i+j;d.demoStudents.push({id,name:'Estudiante de prueba '+i+'-'+j,created:'2026-12-01T00:00:00Z',demo:true});d.studentProgress[id]={semester:i};room.students.push(id);}
   for(const c of d.courses.filter(c=>c.demo&&c.semester===i)){
-   const id=c.id+'-offer',m={id,courseId:c.id,classroomId:room.id,periodId:'demo-period-v8',name:c.name,desc:c.desc,demo:true,icon:'✚',calendarMode:'automatic',calendarBlocked:[],teacherIds:[],lessons:[],moduleAssignments:c.curriculum.map(x=>({...JSON.parse(JSON.stringify(x)),id:id+'-m'+x.number,sourceId:x.id}))};d.modules.push(m);
+   const id=c.id+'-offer',m={id,courseId:c.id,classroomId:room.id,periodId:'demo-period-v8',name:c.name,desc:c.desc,demo:true,icon:'✚',calendarMode:'automatic',calendarBlocked:[],teacherIds:[],lessons:[],moduleAssignments:c.curriculum.map(x=>({...JSON.parse(JSON.stringify(x)),id:id+'-m'+x.number,sourceId:x.id}))};m.passMark=d.passMark;
+   const idx=d.courses.filter(x=>x.demo&&x.semester===i).findIndex(x=>x.id===c.id),weekDay=[1,3,6][idx];
+   m.weeklySchedule={[weekDay]:{start:'08:00',end:'10:00'}};m.calendarStartTime='08:00';m.calendarEndTime='10:00';m.calendarAnchor=nextClassDay('2027-01-12',[],m.weeklySchedule);
+   let cursor=m.calendarAnchor;
+   for(const module of m.moduleAssignments)for(const session of module.sessions){const day=nextClassDay(cursor,[],m.weeklySchedule);cursor=addDays(day,1);m.lessons.push({id:session.id+'-class',moduleInstance:module.id,sessionTemplate:session.id,name:session.name,topics:[],day,start:'08:00',end:'10:00'});}
+   m.startDay=m.lessons[0].day;m.endDay=m.lessons.at(-1).day;
+   d.modules.push(m);
    for(const student of room.students)if(!c.prerequisites.length)d.enrollments.push({offering:id,student,at:'2026-12-01T00:00:00Z'});
   }
  }
@@ -71,5 +78,11 @@ export function seedUniversity(d){
  const m={id:'demo-history-med1',courseId:c.id,classroomId:'demo-room-1',periodId:'demo-period-history',name:c.name,desc:c.desc,demo:true,teacherIds:[],lessons:[],startDay:'2026-06-01',endDay:'2026-06-30',calendarMode:'legacy',moduleAssignments:[]};
  d.periods.push({id:'demo-period-history',name:'2026-2 · DEMO histórico',demo:true});d.modules.push(m);
  for(const [id,grade] of [['DEMO-ENF-21',55],['DEMO-ENF-22',85],['DEMO-ENF-23',90],['DEMO-ENF-24',80],['DEMO-ENF-31',90],['DEMO-ENF-32',80],['DEMO-ENF-33',75],['DEMO-ENF-34',85]])d.enrollments.push({offering:m.id,student:id,at:'2026-06-01T00:00:00Z',result:{grade,minimum:70,status:grade>=70?'Aprobado':'Reprobado'}});
+ for(const id of ['DEMO-ENF-22','DEMO-ENF-23','DEMO-ENF-24'])d.enrollments.push({offering:'demo-course-4-offer',student:id,at:'2026-12-01T00:00:00Z'});
+ const c2=d.courses.find(x=>x.id==='demo-course-4');
+ const history2={...m,id:'demo-history-med2',courseId:c2.id,classroomId:'demo-room-2',name:c2.name,desc:c2.desc};
+ d.modules.push(history2);
+ for(const [id,grade] of [['DEMO-ENF-31',60],['DEMO-ENF-32',80],['DEMO-ENF-33',75],['DEMO-ENF-34',85]])d.enrollments.push({offering:history2.id,student:id,at:'2026-06-01T00:00:00Z',result:{grade,minimum:70,status:grade>=70?'Aprobado':'Reprobado'}});
+ for(const id of ['DEMO-ENF-32','DEMO-ENF-33','DEMO-ENF-34'])d.enrollments.push({offering:'demo-course-7-offer',student:id,at:'2026-12-01T00:00:00Z'});
  return true;
 }
