@@ -65,7 +65,7 @@ export function migrateCalendar(d){
  }
  return true;
 }
-const blockedDays=(d,m)=>[...(d.calendarBlocked||[]),...(m.calendarBlocked||[])];
+const blockedDays=(d,m)=>[...((v8(d)&&m.demo?d.calendarBlockedDemo:d.calendarBlocked)||[]),...(m.calendarBlocked||[])];
 const lockedLesson=(d,l,now)=>l.day<bogota(now).day||now>=new Date(l.day+'T'+l.start+':00-05:00')||d.closed?.includes(l.id)||d.attendance.some(r=>r.lesson===l.id)||d.feedback.some(r=>r.lesson===l.id);
 function syncCurriculum(c,m){
  m.moduleAssignments??=[];
@@ -161,10 +161,10 @@ export function view(d,user,students,now=new Date()){
     const canResume=active&&started&&(!q.unpublished||Boolean(exceptions?.[user.id]));
     return {...safe,exceptions:exceptions?.[user.id]?{[user.id]:exceptions[user.id]}:undefined,startDeadline:exceptions?.[user.id]?.deadline??q.startDeadline,canStart:active&&quizStartAllowed(q,user.id,now),canResume,started,questions:score||canResume?q.questions.map(({text,options})=>({text,options})):[],questionCount:q.questions.length,review:score&&Array.isArray(score.answers)?q.questions.map((item,i)=>({correct:score.answers[i]===item.correct})):undefined};
   });
-  if(user.role==='teacher'){const {classrooms,courses,subjects,moduleCatalog,calendarHistory,calendarBlocked,enrollments,studentProgress,demoStudents,periods,...safe}=d;return {...safe,modules,quizzes,students:students.filter(s=>modules.some(m=>enrolled(d,m,s.id))),rosters:Object.fromEntries(modules.map(m=>[m.id,offeringStudents(d,m,students).map(s=>s.id)]))};}
+  if(user.role==='teacher'){const {classrooms,courses,subjects,moduleCatalog,calendarHistory,calendarBlocked,calendarBlockedDemo,enrollments,studentProgress,demoStudents,periods,...safe}=d;return {...safe,modules,quizzes,students:students.filter(s=>modules.some(m=>enrolled(d,m,s.id))),rosters:Object.fromEntries(modules.map(m=>[m.id,offeringStudents(d,m,students).map(s=>s.id)]))};}
   const own=items=>items.filter(x=>x.student===user.id);
   const ownMap=map=>Object.fromEntries(Object.entries(map).filter(([k])=>k.endsWith('/'+user.id)));
-  const {classrooms,courses,subjects,moduleCatalog,calendarHistory,calendarBlocked,enrollments,studentProgress,demoStudents,periods,...safe}=d;
+  const {classrooms,courses,subjects,moduleCatalog,calendarHistory,calendarBlocked,calendarBlockedDemo,enrollments,studentProgress,demoStudents,periods,...safe}=d;
   return {...safe,academicProgress:progress,modules,assignments:d.assignments.filter(x=>visibleEvaluation(d,x,user.id)),quizzes:quizzes.filter(x=>visibleEvaluation(d,x,user.id)),templates:[],students:[],attendance:own(d.attendance),feedback:own(d.feedback),
     scores:ownMap(d.scores),submissions:ownMap(d.submissions),bases:ownMap(d.bases),bonuses:ownMap(d.bonuses),moduleGrades:ownMap(d.moduleGrades),
     read:Object.fromEntries(Object.entries(d.read).filter(([k])=>k.startsWith(user.id+'/')))};
@@ -280,13 +280,13 @@ function manage(d,a,v,students,now){
   if(a==='calendar-cancel'){
     if(!day(v.day)||v.day<bogota(now).day)fail('Selecciona una fecha de hoy o futura.');
     if(!['all','course','offering'].includes(v.scope))fail('Selecciona el alcance.');
-    const reason=needed(v.reason),targets=d.modules.filter(m=>!m.inactive&&offeringStatus(d,m,now)!=='inactive'&&(v.scope==='all'||v.scope==='course'&&m.courseId===v.course||v.scope==='offering'&&m.id===v.module)&&m.lessons.some(l=>!l.cancelled&&l.day===v.day));
+    const reason=needed(v.reason),targets=d.modules.filter(m=>!m.inactive&&offeringStatus(d,m,now)!=='inactive'&&(v.scope==='all'&&(!v8(d)||Boolean(m.demo)===(v.demoScope==='demo'))||v.scope==='course'&&m.courseId===v.course||v.scope==='offering'&&m.id===v.module)&&m.lessons.some(l=>!l.cancelled&&l.day===v.day));
     if(!targets.length)fail('No hay sesiones programadas para esta fecha.');
     for(const m of targets)if(m.lessons.some(l=>!l.cancelled&&l.day>=v.day&&lockedLesson(d,l,now)))fail('Una sesión afectada ya comenzó o tiene historial de asistencia. No se realizaron cambios.',409);
-    if(v.scope==='all'){d.calendarBlocked??=[];if(!d.calendarBlocked.includes(v.day))d.calendarBlocked.push(v.day);}
+    if(v.scope==='all'){const key=v8(d)&&v.demoScope==='demo'?'calendarBlockedDemo':'calendarBlocked';d[key]??=[];if(!d[key].includes(v.day))d[key].push(v.day);}
     for(const m of targets){m.calendarBlocked??=[];if(!m.calendarBlocked.includes(v.day))m.calendarBlocked.push(v.day);postponeDay(d,m,v.day,reason,now);}
     for(const m of targets)checkConflicts(d,m);
-    d.calendarHistory??=[];d.calendarHistory.push({day:v.day,scope:v.scope,course:v.scope==='course'?d.courses.find(c=>c.id===v.course)?.name:undefined,offerings:targets.map(m=>m.id),reason,at:now.toISOString()});
+    d.calendarHistory??=[];d.calendarHistory.push({day:v.day,scope:v.scope,demo:v8(d)&&targets.every(m=>m.demo),course:v.scope==='course'?d.courses.find(c=>c.id===v.course)?.name:undefined,offerings:targets.map(m=>m.id),reason,at:now.toISOString()});
     return targets.length+' asignaciones reprogramadas.';
   }
   if(a==='catalog-status'){
