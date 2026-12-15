@@ -107,7 +107,7 @@ function lessonView(){
   const l=lessons.find(x=>x.id===detail);
   if(!l)return courses();
   if(l.cancelled)return btn('Volver al curso','cursos',l.module,true)+title(e(l.name),'Sesión cancelada. El historial se conserva.');
-  return `<div>${btn('Volver al módulo','cursos',l.module,true)}</div>`+title(e(l.name),`${moduleName(l.module)} · ${date(l.day)} · ${l.start} a ${l.end}`)+l.topics.map(t=>panel(e(t.name),`<p>${e(t.text)}</p>`)).join('')+
+  return `<div>${btn('Volver al módulo','cursos',l.module,true)}</div>`+title(e(l.name),`${moduleName(l.module)} · ${date(l.day)} · ${l.start} a ${l.end}`)+(l.teacherContent?panel('Contenido de la clase',`<p class="preserve">${e(l.teacherContent)}</p>`):'')+l.topics.map(t=>panel(e(t.name),`<p>${e(t.text)}</p>`)).join('')+
     (teacherView()?`<div>${btn('Tomar asistencia','asistencia',l.id)}</div>`:data.read[user.id+'/'+l.id]?'<div><span class="pill green">Clase revisada</span></div>':`<div>${form('read',submit('Marcar clase como revisada'))}</div>`);
 }
 function attendance(){
@@ -298,9 +298,9 @@ function teacherLesson(){
   });
   return `<div>${btn('Volver al módulo','cursos',l.module,true)}</div>`+
   title(e(l.name),`${moduleName(l.module)} · ${date(l.day)} · ${l.start} a ${l.end}`)+
-  `<div class="row">${btn('Tomar asistencia','asistencia',l.id)}<button class="btn secondary" id="open-material">Ver contenido</button></div>`+
-  panel('Contenido y actividades de clase',`<details><summary>Organizar esta clase</summary>${form('teacher-session-save',hidden('lesson',l.id)+filled('name','Título de la clase',l.name,'text','maxlength="100"')+'<div id="topics-editor" class="stack">'+l.topics.map(t=>topicRow({...t,q:(t.q||[]).filter(Boolean)})).join('')+'</div><button type="button" class="btn secondary" data-editor="topic-add">Añadir contenido o preguntas</button>'+submit('Guardar contenido'))}</details>`)+panel('Estudiantes de la sesión',rows.length?`<label>Buscar estudiante<input id="roster-search" type="search" placeholder="Nombre o código"></label><div id="roster">${table(['Estudiante','Código','Asistencia','Hora','Puntos de clase','Acción'],rows)}</div>`:empty('Todavía no hay estudiantes aprobados.'))+
-  `<section id="session-material" class="stack" hidden>${l.topics.map(t=>panel(e(t.name),`<p class="preserve">${e(t.text)}</p>`)).join('')}</section>`+
+  `<div class="row">${btn('Tomar asistencia','asistencia',l.id)}<button class="btn secondary" id="open-material">Subir contenido</button></div>`+
+  `<section id="teacher-content-editor" class="stack" hidden>${panel('Contenido de la clase',form('teacher-session-save',hidden('lesson',l.id)+`<label>Escribe el contenido para tus estudiantes<textarea name="content" maxlength="20000" required>${e(l.teacherContent||'')}</textarea></label>`+submit('Guardar contenido')))}</section>`+
+  panel('Estudiantes de la sesión',rows.length?`<label>Buscar estudiante<input id="roster-search" type="search" placeholder="Nombre o código"></label><div id="roster">${table(['Estudiante','Código','Asistencia','Hora','Puntos de clase','Acción'],rows)}</div>`:empty('Todavía no hay estudiantes aprobados.'))+
   `<dialog class="drawer" id="feedback-dialog"><div class="row"><h2>Asignar carita</h2><button class="btn secondary" id="close-feedback">Cerrar</button></div><p id="feedback-person"></p>${feedbackForm(`<input type="hidden" name="student"><input type="hidden" name="lesson" value="${e(l.id)}">`)}</dialog>`;
 }
 function feedbackForm(fields){
@@ -504,9 +504,9 @@ document.addEventListener('click',async event=>{
   }
   if(b.dataset.week!==undefined){weekOffset=Number(b.dataset.week)===0?0:weekOffset+Number(b.dataset.week);render();}
   if(b.id==='open-material'){
-    const content=$('#session-material');
+    const content=$('#teacher-content-editor');
     content.hidden=!content.hidden;
-    b.textContent=content.hidden?'Ver contenido':'Ocultar contenido';
+    b.textContent=content.hidden?'Subir contenido':'Cerrar editor';
     if(!content.hidden)content.scrollIntoView({block:'nearest'});
   }
   if(b.dataset.feedback){
@@ -563,7 +563,7 @@ document.addEventListener('submit',async event=>{
   if(action==='course-save')values.prerequisites=fields.getAll('prerequisites');
   if(action==='calendar-plan'){values.schedule={};for(const i of fields.getAll('weekDay'))values.schedule[i]={start:fields.get('start-'+i),end:fields.get('end-'+i)};}
   if(action==='course-offering'){values.courses=fields.getAll('courses');values.classrooms=fields.getAll('classrooms');}
-  if(['lesson-save','course-session-save','teacher-session-save'].includes(action))values.topics=JSON.stringify([...f.querySelectorAll('.topic-editor')].map(t=>({
+  if(['lesson-save','course-session-save'].includes(action))values.topics=JSON.stringify([...f.querySelectorAll('.topic-editor')].map(t=>({
     name:t.querySelector('[name=topic-name]').value,text:t.querySelector('[name=topic-text]').value,
     q:[...t.querySelectorAll('.question-editor')].map(q=>[0,1,2,3].map(i=>q.querySelector('[name=q'+i+']').value))
   })));
