@@ -1,6 +1,7 @@
 
 import { randomUUID, randomInt } from 'node:crypto';
-import {addDays,isClassDay,nextClassDay} from './academic-calendar.js';
+import {addDays,isClassDay,nextClassDay,weekday} from './academic-calendar.js';
+import {v8,enrollment,academicProgress,courseResult,conflict,validatePrerequisites} from './university.js';
 import {defaultWeights,validateWeights,calculateGrade,addBonus,quizStartAllowed} from './academic-rules-v6.js';
 
 export const reasons={
@@ -22,7 +23,7 @@ const day=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&new Date(d).toJ
 const remove=(items,id)=>items.splice(items.findIndex(item=>item.id===id),1);
 const lessons=d=>d.modules.flatMap(m=>m.lessons.map(l=>({...l,module:m.id})));
 const recordKey=(a,b)=>`${a}/${b}`;
-const enrolled=(d,m,id)=>!d.classrooms||Boolean(m&&d.classrooms.find(r=>r.id===m.classroomId)?.students.includes(id));
+const enrolled=(d,m,id)=>v8(d)?Boolean(enrollment(d,m,id)):!d.classrooms||Boolean(m&&d.classrooms.find(r=>r.id===m.classroomId)?.students.includes(id));
 const offeringStudents=(d,m,students)=>students.filter(s=>enrolled(d,m,s.id));
 export function migrateClassrooms(d,students){
   if(d.classrooms)return false;
@@ -85,12 +86,13 @@ function planCalendar(d,m,first,start,end,now,reason){
  const last=ordered.filter(x=>x.l&&lockedLesson(d,x.l,now)).map(x=>x.l.day).sort().at(-1);
  let cursor=last&&first<=last?addDays(last,1):first;
  if(cursor<bogota(now).day)cursor=bogota(now).day;
- if(cursor===bogota(now).day&&now>=new Date(cursor+'T'+start+':00-05:00'))cursor=addDays(cursor,1);
+ if(cursor===bogota(now).day&&now>=new Date(cursor+'T'+(m.weeklySchedule?.[weekday(cursor)]?.start||start)+':00-05:00'))cursor=addDays(cursor,1);
  for(const {i,s,l} of ordered.filter(x=>!x.l||!lockedLesson(d,x.l,now))){
-  const date=nextClassDay(cursor,blockedDays(d,m));cursor=addDays(date,1);
+  const date=nextClassDay(cursor,blockedDays(d,m),m.weeklySchedule,m.allowHolidays);cursor=addDays(date,1);
+  const hours=m.weeklySchedule?.[weekday(date)]||{start,end};
   if(l){if(l.day!==date){l.statusHistory??=[];l.statusHistory.push({status:'rescheduled',from:l.day,to:date,reason,at:now.toISOString()});}
-   Object.assign(l,{day:date,start,end,cancelled:false});
-  }else m.lessons.push({id:randomUUID(),moduleInstance:i.id,sessionTemplate:s.id,name:s.name,topics:copy(s.topics),day:date,start,end});
+   Object.assign(l,{day:date,...hours,cancelled:false});
+  }else m.lessons.push({id:randomUUID(),moduleInstance:i.id,sessionTemplate:s.id,name:s.name,topics:copy(s.topics),day:date,...hours});
  }
  m.calendarMode='automatic';m.calendarAnchor=first;m.calendarStartTime=start;m.calendarEndTime=end;deriveDates(m);
 }
@@ -98,8 +100,8 @@ function postponeDay(d,m,date,reason,now){
  const remaining=m.lessons.filter(l=>!l.cancelled&&l.day>=date).sort((a,b)=>a.day.localeCompare(b.day)||a.start.localeCompare(b.start));
  let cursor=addDays(date,1);
  for(const l of remaining){
-  const target=nextClassDay(cursor>l.day?cursor:l.day,blockedDays(d,m));cursor=addDays(target,1);
-  if(l.day!==target){l.statusHistory??=[];l.statusHistory.push({status:'postponed',from:l.day,to:target,reason,at:now.toISOString()});l.day=target;}
+  const target=nextClassDay(cursor>l.day?cursor:l.day,blockedDays(d,m),m.weeklySchedule,m.allowHolidays);cursor=addDays(target,1);
+  if(l.day!==target){l.statusHistory??=[];l.statusHistory.push({status:'postponed',from:l.day,to:target,reason,at:now.toISOString()});l.day=target;if(m.weeklySchedule)Object.assign(l,m.weeklySchedule[weekday(target)]);}
  }
  deriveDates(m);
 }
@@ -124,7 +126,7 @@ function missing(d,students,now){
   for(const l of lessons(d))if(!l.cancelled&&(d.closed?.includes(l.id)||hasEnded(l,now)))for(const s of students){
     if(!enrolled(d,d.modules.find(m=>m.id===l.module),s.id))continue;
     const room=d.classrooms?.find(r=>r.id===d.modules.find(m=>m.id===l.module)?.classroomId);
-    const enrolledAt=room?.enrolledAt?.[s.id]||s.created;
+    const enrolledAt=enrollment(d,d.modules.find(m=>m.id===l.module),s.id)?.at||room?.enrolledAt?.[s.id]||s.created;
     if(enrolledAt&&new Date(enrolledAt)>new Date(`${l.day}T${l.end}:00-05:00`))continue;
     if(!keys.has(recordKey(l.id,s.id)))result.push({lesson:l.id,student:s.id,time:null,status:'Inasistencia'});
   }
@@ -190,7 +192,43 @@ export function offeringStatus(d,m,now=new Date()){
   const grace=new Date(m.endDay+'T00:00:00Z');grace.setUTCDate(grace.getUTCDate()+7);
   return current<=grace.toISOString().slice(0,10)?'grace':'closed';
 }
+function checkConflicts(d,m){const c=v8(d)&&conflict(d,m);if(c)fail('Cruce de horarios con '+c+'.',409);}
 function manage(d,a,v,students,now){
+  if(v8(d)&&a==='classroom-enroll')fail('Matricula al estudiante en una asignación específica.',409);
+  if(a==='period-save'){
+    const name=needed(v.name,100);
+    if(!day(v.startDay)||!day(v.endDay)||v.startDay>v.endDay)fail('Selecciona un periodo válido.');
+    d.periods??=[];const p=d.periods.find(x=>x.id===v.id);
+    if(v.id&&!p)fail('Periodo inexistente.',404);
+    if(p)Object.assign(p,{name,startDay:v.startDay,endDay:v.endDay});else d.periods.push({id:randomUUID(),name,startDay:v.startDay,endDay:v.endDay});
+    return 'Periodo guardado.';
+  }
+  if(a==='pass-mark'){
+    d.passMark=number(v.minimum,0,100);return 'Nota mínima configurada para nuevas ofertas. Las existentes conservan su regla.';
+  }
+  if(a==='student-semester'){
+    if(!students.some(x=>x.id===v.student))fail('Estudiante inexistente.');
+    const next=number(v.semester,1,3),previous=d.studentProgress?.[v.student]?.semester||1;
+    if(!Number.isInteger(next)||next<previous||next>previous+1)fail('El avance debe ser al semestre siguiente.');
+    d.studentProgress??={};d.studentProgress[v.student]={semester:next};return 'Semestre actualizado sin borrar intentos.';
+  }
+  if(a==='enrollment-add'){
+    const m=d.modules.find(x=>x.id===v.module),s=students.find(x=>x.id===v.student),c=d.courses.find(x=>x.id===m?.courseId);
+    if(!m||!s||!c||Boolean(m.demo)!==Boolean(s.demo)||offeringStatus(d,m,now)==='inactive'||['grace','closed'].includes(offeringStatus(d,m,now)))fail('Selecciona estudiante y oferta vigente compatibles.');
+    if(enrollment(d,m,s.id))fail('El estudiante ya está matriculado.',409);
+    const progress=academicProgress(d,s.id,x=>offeringStatus(d,x,now)==='closed');
+    const course=progress.courses.find(x=>x.id===c.id);
+    if(!course||course.status==='Bloqueado'||course.status==='Semestre futuro'||course.status==='Aprobado'||course.status==='En curso'||course.status==='Pendiente de cierre')fail('No se puede matricular: '+(course?.status||'curso inválido')+'.',409);
+    const crossing=conflict(d,m,s.id);if(crossing)fail('Cruce de horario con '+crossing+'.',409);
+    d.enrollments.push({offering:m.id,student:s.id,at:now.toISOString()});return 'Matrícula registrada.';
+  }
+  if(a==='enrollment-finalize'){
+    const m=d.modules.find(x=>x.id===v.module),reg=enrollment(d,m,v.student);
+    if(!m||!reg||offeringStatus(d,m,now)!=='closed')fail('Solo se cierran intentos después de la semana de ajustes.',409);
+    if(reg.result)fail('El intento ya está cerrado.',409);
+    const result=courseResult(d,m,v.student,true);if(result.grade==null)fail('Faltan calificaciones.',409);
+    reg.result={...result,at:now.toISOString()};return 'Resultado definitivo registrado.';
+  }
   if(d.calendarVersion===7&&['module-template-save','module-template-session-save','module-template-session-status','module-template-assign','module-instance-dates','module-instance-status','module-template-schedule','offering-dates','lesson-status','lesson-delete'].includes(a))fail('Utiliza la planificación automática del curso.',409);
   if(d.calendarVersion===7&&a==='catalog-status'&&v.kind==='module-template')fail('Los módulos pertenecen al curso.',409);
   if(a==='module-template-save'){
@@ -216,8 +254,9 @@ function manage(d,a,v,students,now){
   if(a==='course-save'){
     d.courses??=[];
     const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
+    if(v8(d)){const semester=number(v.semester,1,3);if(!Number.isInteger(semester))fail('Semestre inválido.');const prerequisites=v.prerequisites||[];if(!validatePrerequisites(d,v.id,semester,prerequisites))fail('Los prerrequisitos deben ser cursos activos de semestres anteriores.');const old=d.courses.find(c=>c.id===v.id);if(old&&d.courses.some(c=>(c.prerequisites||[]).includes(old.id)&&(c.semester||1)<=semester))fail('El cambio afecta a un prerrequisito.');Object.assign(fields,{semester,prerequisites});}
     if(v.id){const c=d.courses.find(x=>x.id===v.id);if(!c)fail('Curso inexistente.',404);if(d.calendarVersion===7&&v.moduleCount!==undefined){const count=number(v.moduleCount,c.curriculum.length,100);if(!Number.isInteger(count))fail('Ingresa una cantidad entera de módulos.');while(c.curriculum.length<count)c.curriculum.push(ordinal(c.curriculum.length+1));for(const m of d.modules.filter(x=>x.courseId===c.id))syncCurriculum(c,m);}Object.assign(c,fields);}
-    else if(d.calendarVersion===7){const count=number(v.moduleCount,1,100);if(!Number.isInteger(count))fail('Ingresa una cantidad entera de módulos.');d.courses.push({id:randomUUID(),...fields,curriculum:Array.from({length:count},(_,i)=>ordinal(i+1))});}
+    else if(d.calendarVersion===7){const count=number(v.moduleCount,1,100);if(!Number.isInteger(count))fail('Ingresa una cantidad entera de módulos.');const curriculum=Array.from({length:count},(_,i)=>ordinal(i+1));if(v8(d)){const n=number(v.sessionsPerModule??1,1,100);if(!Number.isInteger(n))fail('Cantidad de sesiones inválida.');for(const i of curriculum)i.sessions=Array.from({length:n},(_,j)=>({id:randomUUID(),name:'Sesión '+(j+1),topics:[]}));}d.courses.push({id:randomUUID(),...fields,curriculum});}
     else d.courses.push({id:randomUUID(),...fields});
     return 'Curso guardado.';
   }
@@ -230,7 +269,7 @@ function manage(d,a,v,students,now){
     for(const m of d.modules.filter(x=>x.courseId===c.id&&!x.inactive)){
      syncCurriculum(c,m);
      if(v.id){const instance=m.moduleAssignments.find(x=>x.sourceId===i.id);const l=m.lessons.find(x=>x.moduleInstance===instance?.id&&x.sessionTemplate===v.id);if(l&&!lockedLesson(d,l,now))Object.assign(l,{name:fields.name,topics:copy(fields.topics)});}
-     if(!v.id&&m.calendarMode==='automatic'&&m.calendarAnchor)planCalendar(d,m,m.calendarAnchor,m.calendarStartTime,m.calendarEndTime,now,'Nueva sesión del curso');
+     if(!v.id&&m.calendarMode==='automatic'&&m.calendarAnchor){planCalendar(d,m,m.calendarAnchor,m.calendarStartTime,m.calendarEndTime,now,'Nueva sesión del curso');checkConflicts(d,m);}
     }
     return 'Sesión guardada y planificación actualizada.';
   }
@@ -242,6 +281,7 @@ function manage(d,a,v,students,now){
     for(const m of targets)if(m.lessons.some(l=>!l.cancelled&&l.day>=v.day&&lockedLesson(d,l,now)))fail('Una sesión afectada ya comenzó o tiene historial de asistencia. No se realizaron cambios.',409);
     if(v.scope==='all'){d.calendarBlocked??=[];if(!d.calendarBlocked.includes(v.day))d.calendarBlocked.push(v.day);}
     for(const m of targets){m.calendarBlocked??=[];if(!m.calendarBlocked.includes(v.day))m.calendarBlocked.push(v.day);postponeDay(d,m,v.day,reason,now);}
+    for(const m of targets)checkConflicts(d,m);
     d.calendarHistory??=[];d.calendarHistory.push({day:v.day,scope:v.scope,course:v.scope==='course'?d.courses.find(c=>c.id===v.course)?.name:undefined,offerings:targets.map(m=>m.id),reason,at:now.toISOString()});
     return targets.length+' asignaciones reprogramadas.';
   }
@@ -272,9 +312,10 @@ function manage(d,a,v,students,now){
     if(d.calendarVersion!==7&&(!day(v.startDay)||!day(v.endDay)||v.startDay>v.endDay))fail('Selecciona fechas de inicio y fin válidas.');
     let count=0;
     for(const c of courses)for(const r of rooms){
-      if(d.modules.some(m=>m.courseId===c.id&&m.classroomId===r.id))continue;
+      if(d.modules.some(m=>m.courseId===c.id&&m.classroomId===r.id&&(!v8(d)||m.periodId===v.period)))continue;
+      if(v8(d)&&(!d.periods.some(p=>p.id===v.period&&Boolean(p.demo)===Boolean(c.demo))||Boolean(c.demo)!==Boolean(r.demo)))fail('Selecciona un periodo, curso y salón compatibles (real o demo).');
       const m={id:randomUUID(),courseId:c.id,classroomId:r.id,name:c.name,desc:c.desc,icon:'✚',lessons:[],teacherIds:[]};
-      if(d.calendarVersion===7){m.calendarMode='automatic';m.calendarBlocked=[];syncCurriculum(c,m);}else Object.assign(m,{startDay:v.startDay,endDay:v.endDay});
+      if(d.calendarVersion===7){m.calendarMode='automatic';m.calendarBlocked=[];syncCurriculum(c,m);if(v8(d))Object.assign(m,{periodId:v.period,passMark:d.passMark,demo:Boolean(c.demo)});}else Object.assign(m,{startDay:v.startDay,endDay:v.endDay});
       d.modules.push(m);count++;
     }
     return count+' asociaciones creadas. Las existentes se conservaron.';
@@ -282,10 +323,11 @@ function manage(d,a,v,students,now){
   const m=d.modules.find(x=>x.id===v.module);
   if(a==='calendar-plan'){
     if(!m||offeringStatus(d,m,now)==='inactive')fail('Selecciona una asignación activa.');
-    if(!day(v.day)||v.day<bogota(now).day||!isClassDay(v.day,blockedDays(d,m))||!time(v.start)||!time(v.end)||v.start>=v.end||now>=new Date(v.day+'T'+v.start+':00-05:00'))fail('Selecciona un día lectivo de hoy o futuro y un horario válido.');
+    if(v8(d)){const schedule=v.schedule;if(!schedule||!Object.keys(schedule).length||Object.entries(schedule).some(([k,h])=>!['0','1','2','3','4','5','6'].includes(k)||!time(h?.start)||!time(h?.end)||h.start>=h.end))fail('Configura al menos un día con horario válido.');m.weeklySchedule=schedule;m.allowHolidays=v.allowHolidays===true||v.allowHolidays==='on';v.start=schedule[weekday(v.day)]?.start;v.end=schedule[weekday(v.day)]?.end;}
+    if(!day(v.day)||v.day<bogota(now).day||!isClassDay(v.day,blockedDays(d,m),m.weeklySchedule,m.allowHolidays)||!time(v.start)||!time(v.end)||v.start>=v.end||now>=new Date(v.day+'T'+v.start+':00-05:00'))fail('Selecciona un día lectivo de hoy o futuro y un horario válido.');
     const c=d.courses.find(x=>x.id===m.courseId);syncCurriculum(c,m);
     if(!m.moduleAssignments.some(i=>i.sessions.length))fail('Añade sesiones al curso antes de planificar.');
-    planCalendar(d,m,v.day,v.start,v.end,now,'Planificación administrativa');return 'Calendario generado.';
+    planCalendar(d,m,v.day,v.start,v.end,now,'Planificación administrativa');checkConflicts(d,m);return 'Calendario generado.';
   }
   if(a==='module-template-assign'){
     const item=d.moduleCatalog?.find(x=>x.id===v.template&&!x.inactive);
@@ -346,7 +388,7 @@ function manage(d,a,v,students,now){
     else {if(d.classrooms)fail('Crea el curso desde el catálogo y luego realiza la asignación.');d.modules.push({id:randomUUID(),icon:'✚',lessons:[],teacherIds:[],...fields});}
   }else{
     if(!m)fail('Selecciona un módulo válido.',404);
-    if(a==='module-teachers'){if(!Array.isArray(v.teachers)||v.teachers.length>1||v.teachers.some(id=>typeof id!=='string'))fail('Docentes inválidos.');m.teacherIds=[...new Set(v.teachers)];return 'Docentes asignados.';}
+    if(a==='module-teachers'){if(!Array.isArray(v.teachers)||v.teachers.length>1||v.teachers.some(id=>typeof id!=='string'))fail('Docentes inválidos.');m.teacherIds=[...new Set(v.teachers)];checkConflicts(d,m);return 'Docentes asignados.';}
     const l=m.lessons.find(x=>x.id===v.lesson);
     if(a==='module-delete'){
       m.inactive=true;return 'Asignación desactivada. Se conserva el historial.';
@@ -375,8 +417,8 @@ function manage(d,a,v,students,now){
   return 'Contenido actualizado.';
 }
 const permissions={
-  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights','classroom-save','classroom-enroll','course-offering','course-save','catalog-status','offering-dates','offering-reactivate','module-template-save','module-template-session-save','module-template-session-status','module-template-assign','module-instance-dates','module-instance-status','module-template-schedule','module-instance-weights','lesson-status','course-session-save','calendar-plan','calendar-cancel']),
-  teacher:new Set(['attendance','attendance-correct','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close',...managementActions]),
+  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights','classroom-save','classroom-enroll','course-offering','course-save','catalog-status','offering-dates','offering-reactivate','module-template-save','module-template-session-save','module-template-session-status','module-template-assign','module-instance-dates','module-instance-status','module-template-schedule','module-instance-weights','lesson-status','course-session-save','calendar-plan','calendar-cancel','period-save','pass-mark','student-semester','enrollment-add','enrollment-finalize']),
+  teacher:new Set(['teacher-session-save','attendance','attendance-correct','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close',...managementActions]),
   student:new Set(['read','deliver','quiz-answer','quiz-start'])
 };
 function shuffled(items){
@@ -388,6 +430,7 @@ export function apply(d,user,students,a,v,now=new Date()){
   if(!permissions[user.role]?.has(a))fail('Tu cuenta no tiene permiso para esta acción.',403);
   if(user.role==='admin')return manage(d,a,v,students,now);
   const all=lessons(d),l=all.find(x=>x.id===v.lesson),m=d.modules.find(x=>x.id===v.module);
+  if(a==='teacher-session-save'){const offer=d.modules.find(x=>x.id===l?.module),session=offer?.lessons.find(x=>x.id===v.lesson);if(!offer||!session||!canTeach(offer,user.id))fail('No tienes asignada esta sesión.',403);if(['inactive','closed'].includes(offeringStatus(d,offer,now))||session.cancelled)fail('La sesión no admite cambios.',409);session.name=needed(v.name,100);session.topics=topics(v.topics);return 'Contenido de clase actualizado.';}
   if(user.role==='teacher'){
     // Resolve the target from the action itself, not an unrelated module supplied by the client.
     const expected=managementActions.has(a)?d.modules.find(x=>x.id===evaluation(d,v.id)?.module):['attendance','attendance-close','attendance-correct','feedback'].includes(a)?d.modules.find(x=>x.id===l?.module):['score','publish-template'].includes(a)?d.modules.find(x=>x.id===(a==='score'?d.assignments:d.templates||[]).find(x=>x.id===v.id)?.module):m;
@@ -459,7 +502,7 @@ export function apply(d,user,students,a,v,now=new Date()){
     case 'attendance-correct':{
       if(!student||!l||!hasEnded(l,now)||!['A tiempo','Llegada tarde','Inasistencia','Justificada'].includes(v.status))fail('Selecciona una sesión terminada, estudiante y estado válido.');
       const room=d.classrooms?.find(r=>r.id===d.modules.find(m=>m.id===l.module)?.classroomId);
-      const enrollment=room?.enrolledAt?.[student.id]||student.created;
+      const enrollment=enrollment(d,d.modules.find(m=>m.id===l.module),student.id)?.at||room?.enrolledAt?.[student.id]||student.created;
       if(enrollment&&new Date(enrollment)>new Date(l.day+'T'+l.end+':00-05:00'))fail('El estudiante no estaba matriculado en esa sesión.',409);
       const reason=needed(v.reason),previous=d.attendance.find(r=>r.lesson===l.id&&r.student===student.id);
       const record={lesson:l.id,student:student.id,status:v.status,time:previous?.time||null,teacher:user.id,recordedAt:now.toISOString(),history:[...(previous?.history||[]),{previous:previous?.status||'Inasistencia',next:v.status,reason,teacher:user.id,at:now.toISOString()}]};
