@@ -437,7 +437,7 @@ export function apply(d,user,students,a,v,now=new Date()){
   if(!permissions[user.role]?.has(a))fail('Tu cuenta no tiene permiso para esta acción.',403);
   if(user.role==='admin')return manage(d,a,v,students,now);
   const all=lessons(d),l=all.find(x=>x.id===v.lesson),m=d.modules.find(x=>x.id===v.module);
-  if(a==='teacher-session-save'){const offer=d.modules.find(x=>x.id===l?.module),session=offer?.lessons.find(x=>x.id===v.lesson);if(user.role!=='teacher'||!offer||!session||!canTeach(offer,user.id))fail('No tienes asignada esta sesión.',403);if(['inactive','closed'].includes(offeringStatus(d,offer,now))||session.cancelled)fail('La sesión no admite cambios.',409);session.name=needed(v.name,100);session.topics=v.topics==='[]'?[]:topics(v.topics);return 'Contenido de clase actualizado.';}
+  if(a==='teacher-session-save'){const offer=d.modules.find(x=>x.id===l?.module),session=offer?.lessons.find(x=>x.id===v.lesson);if(user.role!=='teacher'||!offer||!session||!canTeach(offer,user.id))fail('No tienes asignada esta sesión.',403);if(['inactive','closed'].includes(offeringStatus(d,offer,now))||session.cancelled)fail('La sesión no admite cambios.',409);session.teacherContent=needed(v.content,20000);return 'Contenido de clase actualizado.';}
   if(user.role==='teacher'){
     // Resolve the target from the action itself, not an unrelated module supplied by the client.
     const expected=managementActions.has(a)?d.modules.find(x=>x.id===evaluation(d,v.id)?.module):['attendance','attendance-close','attendance-correct','feedback'].includes(a)?d.modules.find(x=>x.id===l?.module):['score','publish-template'].includes(a)?d.modules.find(x=>x.id===(a==='score'?d.assignments:d.templates||[]).find(x=>x.id===v.id)?.module):m;
