@@ -133,6 +133,8 @@ function missing(d,students,now){
   return result;
 }
 export function view(d,user,students,now=new Date()){
+  const progress=v8(d)&&user.role==='student'?academicProgress(d,user.id,m=>offeringStatus(d,m,now)==='closed'):undefined;
+  const adminProgress=v8(d)&&user.role==='admin'?Object.fromEntries(students.map(s=>[s.id,academicProgress(d,s.id,m=>offeringStatus(d,m,now)==='closed')])):undefined;
   d={...d,templates:d.templates||[],closed:d.closed||[],attendance:user.role==='admin'?d.attendance:missing(d,students,now)};
   if(user.role==='teacher'||user.role==='student'){
     const allowed=d.modules.filter(m=>user.role==='teacher'?canTeach(m,user.id):enrolled(d,m,user.id)),ids=new Set(allowed.map(m=>m.id)),ls=new Set(allowed.flatMap(m=>m.lessons.map(l=>l.id)));
@@ -150,7 +152,7 @@ export function view(d,user,students,now=new Date()){
   }
   d={...d,bases:calculated,moduleGrades};
   const modules=d.modules.map(m=>({...m,legacyTeachers:user.role==='admin'?m.legacyTeachers:undefined,moduleAssignments:user.role==='admin'?m.moduleAssignments?.map(({legacyDates,...x})=>x):(m.moduleAssignments||[]).map(({sessions,legacyDates,...x})=>({...x,phase:offeringStatus(d,x,now)})),phase:offeringStatus(d,m,now),classroomName:d.classrooms?.find(r=>r.id===m.classroomId)?.name,teacherIds:user.role==='admin'?m.teacherIds:undefined,lessons:m.lessons.map(l=>({...l,topics:l.topics.map(t=>({...t,q:user.role==='admin'?t.q:t.q.map(()=>null)}))}))}));
-  if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students,classrooms:d.classrooms||[],courses:(d.courses||[]).map(({subjectId,...course})=>course),moduleCatalog:d.calendarVersion===7?[]:d.moduleCatalog||[],calendarHistory:d.calendarHistory||[]};
+  if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students,classrooms:d.classrooms||[],courses:(d.courses||[]).map(({subjectId,...course})=>course),moduleCatalog:d.calendarVersion===7?[]:d.moduleCatalog||[],calendarHistory:d.calendarHistory||[],periods:d.periods||[],passMark:d.passMark??70,enrollments:d.enrollments||[],academicProgress:adminProgress};
   const quizzes=d.quizzes.map(q=>{
     const {exceptions,starts,...safe}=q;
     if(user.role==='teacher')return {...safe,hasStarted:Object.keys(starts||{}).length>0,questions:q.questions.map(({text,options})=>({text,options}))};
@@ -159,11 +161,11 @@ export function view(d,user,students,now=new Date()){
     const canResume=active&&started&&(!q.unpublished||Boolean(exceptions?.[user.id]));
     return {...safe,exceptions:exceptions?.[user.id]?{[user.id]:exceptions[user.id]}:undefined,startDeadline:exceptions?.[user.id]?.deadline??q.startDeadline,canStart:active&&quizStartAllowed(q,user.id,now),canResume,started,questions:score||canResume?q.questions.map(({text,options})=>({text,options})):[],questionCount:q.questions.length,review:score&&Array.isArray(score.answers)?q.questions.map((item,i)=>({correct:score.answers[i]===item.correct})):undefined};
   });
-  if(user.role==='teacher'){const {classrooms,courses,subjects,moduleCatalog,calendarHistory,calendarBlocked,...safe}=d;return {...safe,modules,quizzes,students:students.filter(s=>modules.some(m=>enrolled(d,m,s.id))),rosters:Object.fromEntries(modules.map(m=>[m.id,offeringStudents(d,m,students).map(s=>s.id)]))};}
+  if(user.role==='teacher'){const {classrooms,courses,subjects,moduleCatalog,calendarHistory,calendarBlocked,enrollments,studentProgress,demoStudents,periods,...safe}=d;return {...safe,modules,quizzes,students:students.filter(s=>modules.some(m=>enrolled(d,m,s.id))),rosters:Object.fromEntries(modules.map(m=>[m.id,offeringStudents(d,m,students).map(s=>s.id)]))};}
   const own=items=>items.filter(x=>x.student===user.id);
   const ownMap=map=>Object.fromEntries(Object.entries(map).filter(([k])=>k.endsWith('/'+user.id)));
-  const {classrooms,courses,subjects,moduleCatalog,calendarHistory,calendarBlocked,...safe}=d;
-  return {...safe,modules,assignments:d.assignments.filter(x=>visibleEvaluation(d,x,user.id)),quizzes:quizzes.filter(x=>visibleEvaluation(d,x,user.id)),templates:[],students:[],attendance:own(d.attendance),feedback:own(d.feedback),
+  const {classrooms,courses,subjects,moduleCatalog,calendarHistory,calendarBlocked,enrollments,studentProgress,demoStudents,periods,...safe}=d;
+  return {...safe,academicProgress:progress,modules,assignments:d.assignments.filter(x=>visibleEvaluation(d,x,user.id)),quizzes:quizzes.filter(x=>visibleEvaluation(d,x,user.id)),templates:[],students:[],attendance:own(d.attendance),feedback:own(d.feedback),
     scores:ownMap(d.scores),submissions:ownMap(d.submissions),bases:ownMap(d.bases),bonuses:ownMap(d.bonuses),moduleGrades:ownMap(d.moduleGrades),
     read:Object.fromEntries(Object.entries(d.read).filter(([k])=>k.startsWith(user.id+'/')))};
 }
@@ -254,7 +256,7 @@ function manage(d,a,v,students,now){
   if(a==='course-save'){
     d.courses??=[];
     const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
-    if(v8(d)){const semester=number(v.semester,1,3);if(!Number.isInteger(semester))fail('Semestre inválido.');const prerequisites=v.prerequisites||[];if(!validatePrerequisites(d,v.id,semester,prerequisites))fail('Los prerrequisitos deben ser cursos activos de semestres anteriores.');const old=d.courses.find(c=>c.id===v.id);if(old&&d.courses.some(c=>(c.prerequisites||[]).includes(old.id)&&(c.semester||1)<=semester))fail('El cambio afecta a un prerrequisito.');Object.assign(fields,{semester,prerequisites});}
+    if(v8(d)){const semester=number(v.semester,1,3);if(!Number.isInteger(semester))fail('Semestre inválido.');const prerequisites=v.prerequisites||[];if(!validatePrerequisites(d,v.id,semester,prerequisites))fail('Los prerrequisitos deben ser cursos activos de semestres anteriores.');const old=d.courses.find(c=>c.id===v.id);if(old&&d.enrollments.some(e=>d.modules.some(m=>m.id===e.offering&&m.courseId===old.id))&&(semester!==old.semester||JSON.stringify(prerequisites)!==JSON.stringify(old.prerequisites||[])))fail('No se cambian prerrequisitos o semestre de cursos con matrículas.',409);if(old&&d.courses.some(c=>(c.prerequisites||[]).includes(old.id)&&(c.semester||1)<=semester))fail('El cambio afecta a un prerrequisito.');Object.assign(fields,{semester,prerequisites});}
     if(v.id){const c=d.courses.find(x=>x.id===v.id);if(!c)fail('Curso inexistente.',404);if(d.calendarVersion===7&&v.moduleCount!==undefined){const count=number(v.moduleCount,c.curriculum.length,100);if(!Number.isInteger(count))fail('Ingresa una cantidad entera de módulos.');while(c.curriculum.length<count)c.curriculum.push(ordinal(c.curriculum.length+1));for(const m of d.modules.filter(x=>x.courseId===c.id))syncCurriculum(c,m);}Object.assign(c,fields);}
     else if(d.calendarVersion===7){const count=number(v.moduleCount,1,100);if(!Number.isInteger(count))fail('Ingresa una cantidad entera de módulos.');const curriculum=Array.from({length:count},(_,i)=>ordinal(i+1));if(v8(d)){const n=number(v.sessionsPerModule??1,1,100);if(!Number.isInteger(n))fail('Cantidad de sesiones inválida.');for(const i of curriculum)i.sessions=Array.from({length:n},(_,j)=>({id:randomUUID(),name:'Sesión '+(j+1),topics:[]}));}d.courses.push({id:randomUUID(),...fields,curriculum});}
     else d.courses.push({id:randomUUID(),...fields});
@@ -430,7 +432,7 @@ export function apply(d,user,students,a,v,now=new Date()){
   if(!permissions[user.role]?.has(a))fail('Tu cuenta no tiene permiso para esta acción.',403);
   if(user.role==='admin')return manage(d,a,v,students,now);
   const all=lessons(d),l=all.find(x=>x.id===v.lesson),m=d.modules.find(x=>x.id===v.module);
-  if(a==='teacher-session-save'){const offer=d.modules.find(x=>x.id===l?.module),session=offer?.lessons.find(x=>x.id===v.lesson);if(!offer||!session||!canTeach(offer,user.id))fail('No tienes asignada esta sesión.',403);if(['inactive','closed'].includes(offeringStatus(d,offer,now))||session.cancelled)fail('La sesión no admite cambios.',409);session.name=needed(v.name,100);session.topics=topics(v.topics);return 'Contenido de clase actualizado.';}
+  if(a==='teacher-session-save'){const offer=d.modules.find(x=>x.id===l?.module),session=offer?.lessons.find(x=>x.id===v.lesson);if(user.role!=='teacher'||!offer||!session||!canTeach(offer,user.id))fail('No tienes asignada esta sesión.',403);if(['inactive','closed'].includes(offeringStatus(d,offer,now))||session.cancelled)fail('La sesión no admite cambios.',409);session.name=needed(v.name,100);session.topics=topics(v.topics);return 'Contenido de clase actualizado.';}
   if(user.role==='teacher'){
     // Resolve the target from the action itself, not an unrelated module supplied by the client.
     const expected=managementActions.has(a)?d.modules.find(x=>x.id===evaluation(d,v.id)?.module):['attendance','attendance-close','attendance-correct','feedback'].includes(a)?d.modules.find(x=>x.id===l?.module):['score','publish-template'].includes(a)?d.modules.find(x=>x.id===(a==='score'?d.assignments:d.templates||[]).find(x=>x.id===v.id)?.module):m;
@@ -444,7 +446,7 @@ export function apply(d,user,students,a,v,now=new Date()){
     if(instance){const p=offeringStatus(d,instance,now);if(p!=='active'&&!(p==='grace'&&['score','bonus','attendance-close','attendance-correct'].includes(a)))fail('El módulo no admite esta operación.',409);}
     if(phase!=='active'&&!(phase==='grace'&&['score','bonus','attendance-close','attendance-correct'].includes(a)))fail('La asignación está '+({inactive:'desactivada',scheduled:'programada',grace:'en periodo de ajustes',closed:'cerrada'}[phase])+'.',409);
     const target=a==='attendance'?text(v.code,40).toUpperCase():v.student;
-    if(target&&!enrolled(d,expected,target))fail('El estudiante no pertenece a este salón.',403);
+    if(target&&!enrolled(d,expected,target))fail('El estudiante no está matriculado en este curso.',403);
     students=offeringStudents(d,expected,students);
   }
   if(user.role==='student'){
