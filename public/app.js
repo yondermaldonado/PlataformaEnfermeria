@@ -298,8 +298,8 @@ function teacherLesson(){
   });
   return `<div>${btn('Volver al módulo','cursos',l.module,true)}</div>`+
   title(e(l.name),`${moduleName(l.module)} · ${date(l.day)} · ${l.start} a ${l.end}`)+
-  `<div class="row">${btn('Tomar asistencia','asistencia',l.id)}<button class="btn secondary" id="open-material">Subir contenido</button></div>`+
-  `<section id="teacher-content-editor" class="stack" hidden>${panel('Contenido de la clase',form('teacher-session-save',hidden('lesson',l.id)+`<label>Escribe el contenido para tus estudiantes<textarea name="content" maxlength="20000" required>${e(l.teacherContent||'')}</textarea></label>`+submit('Guardar contenido')))}</section>`+
+  `<div class="row">${btn('Tomar asistencia','asistencia',l.id)}<button class="btn secondary" id="open-material">Ver contenido</button></div>`+
+  `<section id="teacher-content-editor" class="stack" hidden>${panel('Contenido publicado',l.teacherContent?`<p class="preserve">${e(l.teacherContent)}</p>`:empty('Aún no has subido contenido.'))}${panel('Escribir o actualizar contenido',form('teacher-session-save',hidden('lesson',l.id)+`<label>Escribe el contenido para tus estudiantes<textarea name="content" maxlength="20000" required>${e(l.teacherContent||'')}</textarea></label>`+submit('Guardar contenido')))}</section>`+
   panel('Estudiantes de la sesión',rows.length?`<label>Buscar estudiante<input id="roster-search" type="search" placeholder="Nombre o código"></label><div id="roster">${table(['Estudiante','Código','Asistencia','Hora','Puntos de clase','Acción'],rows)}</div>`:empty('Todavía no hay estudiantes aprobados.'))+
   `<dialog class="drawer" id="feedback-dialog"><div class="row"><h2>Asignar carita</h2><button class="btn secondary" id="close-feedback">Cerrar</button></div><p id="feedback-person"></p>${feedbackForm(`<input type="hidden" name="student"><input type="hidden" name="lesson" value="${e(l.id)}">`)}</dialog>`;
 }
@@ -506,7 +506,7 @@ document.addEventListener('click',async event=>{
   if(b.id==='open-material'){
     const content=$('#teacher-content-editor');
     content.hidden=!content.hidden;
-    b.textContent=content.hidden?'Subir contenido':'Cerrar editor';
+    b.textContent=content.hidden?'Ver contenido':'Ocultar contenido';
     if(!content.hidden)content.scrollIntoView({block:'nearest'});
   }
   if(b.dataset.feedback){
