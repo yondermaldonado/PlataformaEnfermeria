@@ -94,7 +94,7 @@ function courses(){
     const legacy=lessons.filter(l=>!grouped.has(l.moduleInstance));
     return `<header class="course-hero"><div><span class="eyebrow">Programa de enfermería</span><h1>${e(m.name)}</h1><p>${e(m.desc)}</p><p>${e(m.classroomName||'')} · ${m.lessons.length} sesiones</p></div><span class="pill blue">${e(phaseNames[m.phase]||'En desarrollo')}</span></header>`+
       `<div class="course-shortcuts">${[['actividad','Actividades y quices'],['examen','Exámenes'],['proyecto','Proyectos'],['notas','Calificaciones'],['asistencia','Asistencias']].map(([p,label])=>btn(label,p,'',true)).join('')}</div>`+
-      groups.map(g=>panel(e(g.name),`<p>${e(g.desc)} · ${e(phaseNames[g.phase]||'Asignado')} · ${date(g.startDay)} — ${date(g.endDay)}</p>`+lessons.filter(l=>l.moduleInstance===g.id).map(classRow).join(''))).join('')+
+      groups.map(g=>panel(e(g.name),lessons.filter(l=>l.moduleInstance===g.id).map(classRow).join('')||empty('No hay sesiones programadas.'))).join('')+
       (legacy.length||!groups.length?panel('Sesiones del curso',legacy.map(classRow).join('')||empty('No hay sesiones programadas.')):'');
   }
   const card=m=>{const k=scoreKey(m.id,user.id),n=readCount(user.id,m),total=m.lessons.length,score=grade(data.bases[k],data.bonuses[k]?.points||0);return `<article class="course-tile" data-course-search="${e((m.name+' '+(m.classroomName||'')).toLowerCase())}"><div class="course-tile-top"><span class="course-symbol">${glyph('cursos')}</span><span class="pill ${m.phase==='closed'?'green':'blue'}">${e(phaseNames[m.phase]||'En desarrollo')}</span></div><h2>${e(m.name)}</h2><p>${e(m.classroomName||'')} · ${total} sesiones</p><p>${e(m.desc)}</p>${teacherView()?'':m.phase==='closed'?'<strong>Nota definitiva: '+(score??'Pendiente')+'</strong>':`<div class="course-progress"><span>Progreso de lectura</span><strong>${total?Math.round(n/total*100):0}%</strong><progress value="${n}" max="${Math.max(1,total)}"></progress></div>`}<div>${btn('Abrir curso','cursos',m.id)}</div></article>`;};
@@ -384,7 +384,7 @@ function adminContent(){
       '@profesor':()=>teacherAssignment(m),
       '@notas':()=>panel('Ponderaciones',form('module-weights',hidden('module',m.id)+`<div class="grid">${input('activities','Actividades y quices (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.activities??20}"`)}${input('exams','Exámenes (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.exams??40}"`)}${input('projects','Proyectos (%)','number',`min="0" max="100" step="0.01" value="${m.weights?.projects??40}"`)}</div>`+submit('Guardar ponderaciones'))),
       '@modulos':()=>assignedModules(m),
-      '@sesiones':()=>panel('Sesiones',btn('Añadir sesiones al curso','catalogo',m.courseId,true)+lessons.filter(l=>l.module===m.id).map(l=>`<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${date(l.day)} · ${l.start}–${l.end}</p></div>${btn('Editar sesión','contenido',m.id+'/'+l.id,true)}</div>`).join(''))
+      '@sesiones':()=>panel('Sesiones',btn('Añadir sesiones al curso','catalogo',m.courseId,true)+lessons.filter(l=>l.module===m.id).map(l=>`<div class="row listrow"><div><strong>${e(l.name)}</strong><p>${e(m.moduleAssignments?.find(i=>i.id===l.moduleInstance)?.name||'')} · ${date(l.day)} · ${l.start}–${l.end}${l.cancelled?' · Cancelada':''}</p></div>${btn('Editar sesión','contenido',m.id+'/'+l.id,true)}</div>`).join(''))
     };
     return btn('← Todas las asignaciones','contenido','',true)+title(e(m.name),e(m.classroomName||'')+' · '+e(phaseNames[m.phase]||'Asignado'))+'<nav class="detail-tabs" aria-label="Configuración">'+nav.map(([id,label])=>btn(label,'contenido',m.id+'/'+id,id!==tab)).join('')+'</nav>'+ (views[tab]||views['@info'])();
   }
@@ -527,6 +527,8 @@ document.addEventListener('submit',async event=>{
   const f=event.target,action=f.dataset.action;
   if(!action)return;
   event.preventDefault();
+  if(action==='calendar-cancel'&&!window.confirm('¿Posponer las clases seleccionadas y desplazar todas las sesiones siguientes?'))return;
+  if(action==='calendar-plan'&&!window.confirm('¿Generar el calendario de sesiones pendientes? Las sesiones iniciadas conservarán sus fechas.'))return;
   if(action==='evaluation-unpublish'&&!window.confirm('¿Despublicar? Se conservarán las respuestas y notas existentes.'))return;
   if(action==='module-delete'&&!window.confirm('¿Desactivar esta asignación? Se conservará el historial.'))return;
   if(action!=='module-delete'&&action.endsWith('-delete')&&!window.confirm('¿Eliminar este contenido del curso?'))return;
@@ -547,8 +549,7 @@ document.addEventListener('submit',async event=>{
     const result=await api(['review','accounts','account-status'].includes(action)?action:'action',values);
     receive(result);editing=false;
     if(action==='evaluation-delete')go(page);
-    else if(action==='course-save')go('catalogo');
-    else if(action==='module-template-save')go('modulos');
+    else if(action==='course-save')go('catalogo',values.id||'');
     else if(action==='course-session-save')go('catalogo',values.course+'/'+values.instance);
     else if(action==='classroom-save')go('salones');
     else if(action==='course-offering')go('asignaciones');
