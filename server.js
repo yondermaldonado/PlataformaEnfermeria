@@ -6,7 +6,7 @@ import {openDatabase} from './database.js';
 import {readFileSync} from 'node:fs';
 import {createGoogle,opaque} from './google.js';
 import {modules as starter} from './course.js';
-import {apply,emptyState,fail,text,view,migrateClassrooms} from './academic.js';
+import {apply,emptyState,fail,text,view,migrateClassrooms,migrateCalendar} from './academic.js';
 
 const scrypt=promisify(derive);
 const digest=token=>createHash('sha256').update(token).digest('hex');
@@ -75,6 +75,11 @@ await db.transact(async()=>{
   if(!state.classrooms){
     await run('INSERT OR IGNORE INTO academic_migration_backup VALUES (?,?,?)','before-v6',JSON.stringify(state),stamp());
     migrateClassrooms(state,await roster());
+    await run('UPDATE academic SET payload=? WHERE id=1',JSON.stringify(state));
+  }
+  if(state.calendarVersion!==7){
+    await run('INSERT OR IGNORE INTO academic_migration_backup VALUES (?,?,?)','before-v7-calendar',JSON.stringify(state),stamp());
+    migrateCalendar(state);
     await run('UPDATE academic SET payload=? WHERE id=1',JSON.stringify(state));
   }
 });
