@@ -504,8 +504,8 @@ export function apply(d,user,students,a,v,now=new Date()){
     case 'attendance-correct':{
       if(!student||!l||!hasEnded(l,now)||!['A tiempo','Llegada tarde','Inasistencia','Justificada'].includes(v.status))fail('Selecciona una sesión terminada, estudiante y estado válido.');
       const room=d.classrooms?.find(r=>r.id===d.modules.find(m=>m.id===l.module)?.classroomId);
-      const enrollment=enrollment(d,d.modules.find(m=>m.id===l.module),student.id)?.at||room?.enrolledAt?.[student.id]||student.created;
-      if(enrollment&&new Date(enrollment)>new Date(l.day+'T'+l.end+':00-05:00'))fail('El estudiante no estaba matriculado en esa sesión.',409);
+      const enrollmentDate=enrollment(d,d.modules.find(m=>m.id===l.module),student.id)?.at||room?.enrolledAt?.[student.id]||student.created;
+      if(enrollmentDate&&new Date(enrollmentDate)>new Date(l.day+'T'+l.end+':00-05:00'))fail('El estudiante no estaba matriculado en esa sesión.',409);
       const reason=needed(v.reason),previous=d.attendance.find(r=>r.lesson===l.id&&r.student===student.id);
       const record={lesson:l.id,student:student.id,status:v.status,time:previous?.time||null,teacher:user.id,recordedAt:now.toISOString(),history:[...(previous?.history||[]),{previous:previous?.status||'Inasistencia',next:v.status,reason,teacher:user.id,at:now.toISOString()}]};
       if(previous)Object.assign(previous,record);else d.attendance.push(record);return 'Asistencia corregida con historial.';
