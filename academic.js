@@ -1,5 +1,6 @@
 
 import { randomUUID, randomInt } from 'node:crypto';
+import {addDays,isClassDay,nextClassDay} from './academic-calendar.js';
 import {defaultWeights,validateWeights,calculateGrade,addBonus,quizStartAllowed} from './academic-rules-v6.js';
 
 export const reasons={
@@ -30,6 +31,75 @@ export function migrateClassrooms(d,students){
   d.courses=d.modules.map(m=>({id:m.id,name:m.name,desc:m.desc}));
   for(const m of d.modules){m.courseId=m.id;m.classroomId=room.id;m.legacyTeachers=m.teacherIds??null;m.teacherIds=m.teacherIds?.length===1?[...m.teacherIds]:[];}
   return true;
+}
+const ordinal=n=>({id:randomUUID(),name:'Módulo '+n,number:n,sessions:[]});
+const copy=v=>JSON.parse(JSON.stringify(v));
+function deriveDates(m){
+ const dates=m.lessons.filter(l=>!l.cancelled).map(l=>l.day).sort();m.startDay=dates[0];m.endDay=dates.at(-1);
+}
+export function migrateCalendar(d){
+ if(d.calendarVersion===7)return false;
+ d.calendarVersion=7;d.calendarBlocked??=[];d.calendarHistory??=[];
+ for(const c of d.courses||[]){
+  const offers=d.modules.filter(m=>m.courseId===c.id);
+  const count=Math.max(1,...offers.map(m=>(m.moduleAssignments||[]).length+(m.lessons.some(l=>!l.moduleInstance)&&(m.moduleAssignments||[]).length?1:0)));
+  c.curriculum=Array.from({length:count},(_,i)=>ordinal(i+1));
+  for(const m of offers){
+   m.calendarMode='legacy';m.calendarBlocked??=[];
+   const existing=m.moduleAssignments||[];
+   m.moduleAssignments=existing.map((x,i)=>({...x,legacyName:x.name,number:i+1,sourceId:c.curriculum[i].id,name:'Módulo '+(i+1),legacyDates:{start:x.startDay,end:x.endDay},startDay:undefined,endDay:undefined,sessions:x.sessions||[]}));
+   if(!m.moduleAssignments.length||m.lessons.some(l=>!l.moduleInstance)&&existing.length){
+    const n=m.moduleAssignments.length+1;m.moduleAssignments.push({...ordinal(n),sourceId:c.curriculum[n-1].id});
+   }
+   for(const l of m.lessons){
+    const i=m.moduleAssignments.find(x=>x.id===l.moduleInstance)||m.moduleAssignments.at(-1);l.moduleInstance=i.id;
+    if(!l.sessionTemplate||!i.sessions.some(x=>x.id===l.sessionTemplate)){
+     l.sessionTemplate=l.sessionTemplate||randomUUID();i.sessions.push({id:l.sessionTemplate,name:l.name,topics:copy(l.topics)});
+    }
+   }
+   deriveDates(m);
+  }
+ }
+ return true;
+}
+const blockedDays=(d,m)=>[...(d.calendarBlocked||[]),...(m.calendarBlocked||[])];
+const lockedLesson=(d,l,now)=>l.day<bogota(now).day||now>=new Date(l.day+'T'+l.start+':00-05:00')||d.closed?.includes(l.id)||d.attendance.some(r=>r.lesson===l.id)||d.feedback.some(r=>r.lesson===l.id);
+function syncCurriculum(c,m){
+ m.moduleAssignments??=[];
+ for(const source of c.curriculum){
+  let i=m.moduleAssignments.find(x=>x.sourceId===source.id);
+  if(!i){i={...ordinal(source.number),sourceId:source.id};m.moduleAssignments.push(i);}
+  for(const session of source.sessions){
+   const stored=i.sessions.find(x=>x.id===session.id);
+   if(stored)Object.assign(stored,copy(session));else i.sessions.push(copy(session));
+  }
+ }
+ m.moduleAssignments.sort((a,b)=>a.number-b.number);
+}
+function planCalendar(d,m,first,start,end,now,reason){
+ const ordered=(m.moduleAssignments||[]).flatMap(i=>i.sessions.filter(s=>!s.inactive||m.lessons.some(l=>l.moduleInstance===i.id&&l.sessionTemplate===s.id)).map(s=>({i,s,l:m.lessons.find(l=>l.moduleInstance===i.id&&l.sessionTemplate===s.id)})));
+ const lastLocked=Math.max(-1,...ordered.map((x,i)=>x.l&&lockedLesson(d,x.l,now)?i:-1));
+ if(ordered.slice(0,lastLocked+1).some(x=>!x.l||!lockedLesson(d,x.l,now)))fail('No se puede insertar una sesión antes de clases ya iniciadas. Añade contenido en un módulo posterior.',409);
+ const last=ordered.slice(0,lastLocked+1).map(x=>x.l.day).sort().at(-1);
+ let cursor=last&&first<=last?addDays(last,1):first;
+ if(cursor<bogota(now).day)cursor=bogota(now).day;
+ if(cursor===bogota(now).day&&now>=new Date(cursor+'T'+start+':00-05:00'))cursor=addDays(cursor,1);
+ for(const {i,s,l} of ordered.slice(lastLocked+1)){
+  const date=nextClassDay(cursor,blockedDays(d,m));cursor=addDays(date,1);
+  if(l){if(l.day!==date){l.statusHistory??=[];l.statusHistory.push({status:'rescheduled',from:l.day,to:date,reason,at:now.toISOString()});}
+   Object.assign(l,{name:s.name,topics:copy(s.topics),day:date,start,end,cancelled:false});
+  }else m.lessons.push({id:randomUUID(),moduleInstance:i.id,sessionTemplate:s.id,name:s.name,topics:copy(s.topics),day:date,start,end});
+ }
+ m.calendarMode='automatic';m.calendarAnchor=first;m.calendarStartTime=start;m.calendarEndTime=end;deriveDates(m);
+}
+function postponeDay(d,m,date,reason,now){
+ const remaining=m.lessons.filter(l=>!l.cancelled&&l.day>=date).sort((a,b)=>a.day.localeCompare(b.day)||a.start.localeCompare(b.start));
+ let cursor=addDays(date,1);
+ for(const l of remaining){
+  const target=nextClassDay(cursor>l.day?cursor:l.day,blockedDays(d,m));cursor=addDays(target,1);
+  if(l.day!==target){l.statusHistory??=[];l.statusHistory.push({status:'postponed',from:l.day,to:target,reason,at:now.toISOString()});l.day=target;}
+ }
+ deriveDates(m);
 }
 const managementActions=new Set(['evaluation-unpublish','evaluation-republish','evaluation-edit','evaluation-delete','evaluation-deadline','quiz-reopen']);
 const evaluation=(d,id)=>[...d.quizzes,...d.assignments].find(x=>x.id===id);
