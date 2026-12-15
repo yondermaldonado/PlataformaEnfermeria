@@ -76,7 +76,7 @@ export function view(d,user,students,now=new Date()){
   }
   d={...d,bases:calculated,moduleGrades};
   const modules=d.modules.map(m=>({...m,legacyTeachers:user.role==='admin'?m.legacyTeachers:undefined,moduleAssignments:user.role==='admin'?m.moduleAssignments:(m.moduleAssignments||[]).map(({sessions,...x})=>({...x,phase:offeringStatus(d,x,now)})),phase:offeringStatus(d,m,now),classroomName:d.classrooms?.find(r=>r.id===m.classroomId)?.name,teacherIds:user.role==='admin'?m.teacherIds:undefined,lessons:m.lessons.map(l=>({...l,topics:l.topics.map(t=>({...t,q:user.role==='admin'?t.q:t.q.map(()=>null)}))}))}));
-  if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students,classrooms:d.classrooms||[],courses:d.courses||[],subjects:d.subjects||[],moduleCatalog:d.moduleCatalog||[]};
+  if(user.role==='admin')return {...emptyState(modules),templates:d.templates,students,classrooms:d.classrooms||[],courses:(d.courses||[]).map(({subjectId,...course})=>course),moduleCatalog:d.moduleCatalog||[]};
   const quizzes=d.quizzes.map(q=>{
     const {exceptions,starts,...safe}=q;
     if(user.role==='teacher')return {...safe,hasStarted:Object.keys(starts||{}).length>0,questions:q.questions.map(({text,options})=>({text,options}))};
@@ -138,24 +138,15 @@ function manage(d,a,v,students,now){
     if(!l||!['active','inactive'].includes(v.status))fail('Sesión o estado inválido.');
     l.inactive=v.status==='inactive';return 'Estado actualizado; las sesiones asignadas se conservan.';
   }
-  if(a==='subject-save'){
-    d.subjects??=[];
-    const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
-    if(v.id){const subject=d.subjects.find(x=>x.id===v.id);if(!subject)fail('Materia inexistente.',404);Object.assign(subject,fields);}
-    else d.subjects.push({id:randomUUID(),...fields});
-    return 'Materia guardada.';
-  }
   if(a==='course-save'){
     d.courses??=[];
-    const subject=v.subject?d.subjects?.find(x=>x.id===v.subject&&!x.inactive):null;
-    if(v.subject&&!subject)fail('Selecciona una materia activa.');
-    const fields={name:needed(v.name,100),desc:needed(v.desc,500),subjectId:subject?.id||null};
+    const fields={name:needed(v.name,100),desc:needed(v.desc,500)};
     if(v.id){const c=d.courses.find(x=>x.id===v.id);if(!c)fail('Curso inexistente.',404);Object.assign(c,fields);}
     else d.courses.push({id:randomUUID(),...fields});
     return 'Curso guardado.';
   }
   if(a==='catalog-status'){
-    const items=v.kind==='course'?d.courses:v.kind==='classroom'?d.classrooms:v.kind==='subject'?d.subjects:v.kind==='module-template'?d.moduleCatalog:null;
+    const items=v.kind==='course'?d.courses:v.kind==='classroom'?d.classrooms:v.kind==='module-template'?d.moduleCatalog:null;
     const item=items?.find(x=>x.id===v.id);
     if(!item)fail('Registro inexistente.',404);
     if(!['active','inactive'].includes(v.status))fail('Estado inválido.');
@@ -274,7 +265,7 @@ function manage(d,a,v,students,now){
   return 'Contenido actualizado.';
 }
 const permissions={
-  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights','classroom-save','classroom-enroll','course-offering','course-save','catalog-status','offering-dates','offering-reactivate','subject-save','module-template-save','module-template-session-save','module-template-session-status','module-template-assign','module-instance-dates','module-instance-status','module-template-schedule','module-instance-weights','lesson-status']),
+  admin:new Set(['module-save','module-delete','lesson-save','lesson-delete','template-save','template-delete','module-teachers','module-weights','classroom-save','classroom-enroll','course-offering','course-save','catalog-status','offering-dates','offering-reactivate','module-template-save','module-template-session-save','module-template-session-status','module-template-assign','module-instance-dates','module-instance-status','module-template-schedule','module-instance-weights','lesson-status']),
   teacher:new Set(['attendance','attendance-correct','feedback','assign','score','quiz-create','base','bonus','publish-template','attendance-close',...managementActions]),
   student:new Set(['read','deliver','quiz-answer','quiz-start'])
 };
